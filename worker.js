@@ -1,31 +1,8 @@
-import html from "./index.html";
-import robots from "./robots.txt";
-import sitemap from "./sitemap.xml";
-import favicon from "./favicon.svg";
-
-const canonical = "https://kanish.in";
-const security = {
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "strict-origin-when-cross-origin",
-  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-  "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
-};
-export default {
-  async fetch(request) {
-    const url = new URL(request.url);
-    const head = request.method === "HEAD";
-    const respond = (body, status, type, extra = {}) => new Response(head ? null : body, { status, headers: { ...security, "Content-Type": type, ...extra } });
-    if (!["GET", "HEAD"].includes(request.method)) return respond("Method not allowed", 405, "text/plain; charset=utf-8", { Allow: "GET, HEAD" });
-    if (url.pathname === "/index.html") return Response.redirect(canonical + "/" + url.search, 301);
-    if (url.protocol !== "https:" || url.hostname !== "kanish.in") return Response.redirect(canonical + url.pathname + url.search, 301);
-    const files = {
-      "/": [html, "text/html; charset=utf-8", "public, max-age=60"],
-      "/robots.txt": [robots, "text/plain; charset=utf-8", "public, max-age=3600"],
-      "/sitemap.xml": [sitemap, "application/xml; charset=utf-8", "public, max-age=3600"],
-      "/favicon.svg": [favicon, "image/svg+xml; charset=utf-8", "public, max-age=86400"]
-    };
-    if (!Object.hasOwn(files, url.pathname)) return respond("Not found", 404, "text/plain; charset=utf-8", {"Cache-Control":"no-store"});
-    const [body, type, cache] = files[url.pathname];
-    return respond(body, 200, type, {"Cache-Control":cache});
-  }
-};
+export default {async fetch(request,env){
+ const u=new URL(request.url),canonical='https://kanish.in';
+ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD'}});
+ if(u.hostname==='kanish.in'&&u.protocol!=='https:')return Response.redirect(canonical+u.pathname+u.search,301);
+ if(u.pathname==='/index.html')return Response.redirect(canonical+'/'+u.search,301);
+ const response=await env.ASSETS.fetch(request),headers=new Headers(response.headers);
+ headers.set('X-Content-Type-Options','nosniff');headers.set('Referrer-Policy','strict-origin-when-cross-origin');headers.set('Permissions-Policy','camera=(), microphone=(), geolocation=()');headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");headers.set('X-Frame-Options','DENY');return new Response(request.method==='HEAD'?null:response.body,{status:response.status,headers});
+}};
