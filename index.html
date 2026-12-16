@@ -67,13 +67,9 @@ footer>*{position:relative;z-index:2}
 @media(max-width:800px){.hero-copy{margin-right:0}.hero{min-height:max(730px,100svh);justify-content:center}.portrait-caption{right:7%;left:7%;bottom:12%;max-width:none;font-size:14px}.opening-photo img{object-position:50% 35%}}
 @media(prefers-reduced-motion:reduce){.opening-photo{opacity:0;animation:none!important}}
 
-/* Opening portrait: reflected mirror glass, with the original 15-second fade. */
-.opening-photo{isolation:isolate}
-.opening-photo img{transform:scaleX(-1);position:absolute;inset:0;object-position:50% 34%}
-.opening-photo img.mirror-base{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 33%,#000d 51%,#0007 71%,#0004 100%);mask-image:linear-gradient(90deg,#000 0%,#000 33%,#000d 51%,#0007 71%,#0004 100%)}
-.opening-photo img.mirror-echo{transform:none;opacity:.63;-webkit-mask-image:linear-gradient(90deg,transparent 0%,transparent 36%,#0004 49%,#000c 69%,#000 100%);mask-image:linear-gradient(90deg,transparent 0%,transparent 36%,#0004 49%,#000c 69%,#000 100%)}
-.opening-photo:after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:linear-gradient(118deg,transparent 22%,#cde9e508 28%,#e5faff21 30%,#cde9e508 32%,transparent 41%,transparent 60%,#d7edee13 65%,transparent 70%),linear-gradient(90deg,transparent 48.8%,#c9e7e914 49.5%,#e1f6f331 50%,#c9e7e912 50.5%,transparent 51.2%);mix-blend-mode:screen}
-@media(max-width:800px){.opening-photo img.mirror-base{mask-image:none;-webkit-mask-image:none;object-position:50% 35%}.opening-photo img.mirror-echo{opacity:.27;mask-image:linear-gradient(90deg,transparent 0%,transparent 60%,#000 100%);-webkit-mask-image:linear-gradient(90deg,transparent 0%,transparent 60%,#000 100%)}.opening-photo:after{background:linear-gradient(118deg,transparent 23%,#d6f3ed25 28%,transparent 35%,transparent 66%,#d6f3ed18 71%,transparent 78%)}}
+/* One horizontally reflected portrait, with the original 15-second fade. */
+.opening-photo img{position:absolute;inset:0;transform:scaleX(-1);object-position:50% 34%;mask-image:none;-webkit-mask-image:none}
+@media(max-width:800px){.opening-photo img{object-position:50% 35%}}
 </style>
 </head>
 <body>
@@ -97,7 +93,6 @@ footer>*{position:relative;z-index:2}
 <script>
 (function(){
 "use strict";
-const glass=document.querySelector(".opening-photo");if(glass){const image=glass.querySelector("img");if(image){const reflection=image.cloneNode(true);reflection.className="mirror-echo";reflection.removeAttribute("fetchpriority");glass.append(reflection)}}
 let seed=1367;function rand(){seed=(seed*16807)%2147483647;return (seed-1)/2147483646}
 const sky=document.getElementById("sky"),garden=document.getElementById("garden"),petals=document.getElementById("petals");
 for(let i=0;i<110;i++){const el=document.createElement("i");el.className="star";el.style.cssText="left:"+rand()*100+"%;top:"+rand()*64+"%;--s:"+(0.7+rand()*2)+"px;--o:"+(.2+rand()*.7)+";--d:"+(3+rand()*6)+"s;animation-delay:"+(-rand()*7)+"s";sky.append(el)}
