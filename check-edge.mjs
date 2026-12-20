@@ -1,0 +1,16 @@
+import {Miniflare} from 'miniflare'
+import assert from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
+const mf=new Miniflare({modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-05-15',durableObjects:{ROOMS:{className:'RubaruRoom',useSQLite:true},VAULT:{className:'RubaruVault',useSQLite:true}},bindings:{RESEND_KEY:'re_sending_test_key',RUBARU_VAULT:randomBytes(32).toString('base64')}})
+try {
+ for(const path of ['','/','/demo','/drive','/app.css','/app.js','/favicon.svg']){
+ const r=await mf.dispatchFetch('https://kanish.in/rubaru'+path)
+ assert.equal(r.status,200);await r.arrayBuffer()
+ }
+ for(const path of ['email-auth','rubaru-api']){
+ const r=await mf.dispatchFetch('https://kanish.in/rubaru/'+path,{method:'POST',headers:{Origin:'https://kanish.in','Content-Type':'application/json','oai-authenticated-user-id':'fake'},body:'{"op":"state"}'})
+ if(path==='email-auth')assert.deepEqual(await r.json(),{signed:false,enabled:true,owner:false})
+ else assert.equal(r.status,401)
+ }
+ console.log('Worker routes and authentication passed')
+} finally{await mf.dispose()}

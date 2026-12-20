@@ -1,0 +1,17 @@
+name = "rubaru-chat"
+main = "dist/worker.mjs"
+compatibility_date = "2026-05-15"
+workers_dev = false
+routes = [
+ {pattern="kanish.in/rubaru",zone_name="kanish.in"},
+ {pattern="kanish.in/rubaru/*",zone_name="kanish.in"}
+]
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RubaruRoom"
+[[durable_objects.bindings]]
+name = "VAULT"
+class_name = "RubaruVault"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RubaruRoom","RubaruVault"]
