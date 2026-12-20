@@ -47,10 +47,10 @@ export default {async fetch(req,env){
   if(!env.RESEND_KEY)return new Response('Unavailable',{status:503})
   const GRANTS=adapter(env.VAULT.get(env.VAULT.idFromName('private')))
   const e={...env,GRANTS}
-  const cfg='auth/resend-v1'
+  const cfg='auth/resend-v3'
   if(!await GRANTS.head(cfg)){
    const safe=await vault(e)
-   await GRANTS.put(cfg,await safe.seal(cfg,{from:'rubaru@goaxis.in',key:env.RESEND_KEY}),{onlyIf:{etagDoesNotMatch:'*'}})
+   await GRANTS.put(cfg,await safe.seal(cfg,{from:'rubaru@kanish.in',key:env.RESEND_KEY}),{onlyIf:{etagDoesNotMatch:'*'}})
   }
   return handle(new Request(url,{method:req.method,headers,body:req.body,redirect:'manual'}),e)
  }
