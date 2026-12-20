@@ -4,6 +4,9 @@ import {CheckCircle2,CloudOff,RefreshCw,ShieldCheck} from 'lucide-react'
 import {rpc,type Status} from '../../lib/rubaru/client'
 import {DriveSetup} from '../pieces'
 const issues:Record<string,string>={
+ linked:'Drive connected. Chat storage is unchanged.',
+ duplicate:'This Google account is already connected.',
+ mismatch:'Choose the same Google account to reconnect.',
  cancelled:'आपने अनुमति रोक दी या समय पूरा हो गया। दोबारा कोशिश करें।',
  original:'पहले वाले OAuth client और Google खाते का इस्तेमाल करें। Rubaru का पुराना फ़ोल्डर निजी और उपलब्ध होना चाहिए।',
  permission:'Drive API, टेस्ट यूज़र और Google की अनुमति जाँचें। फिर से कोशिश करें।',

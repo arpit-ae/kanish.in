@@ -405,7 +405,7 @@ export function DriveSetup({ available }: { available: boolean }) {
       </label>
       {err && <p role="alert">{err}</p>}
       <p>
-        Rubaru uses the drive.file scope for files it creates or that you explicitly open with it. Only encrypted connection credentials go in the R2 vault. Keep the same Google account and OAuth client when reconnecting.
+        Rubaru uses the drive.file scope for files it creates or that you explicitly open with it. Only encrypted connection credentials go in the Rubaru vault. Keep the same Google account and OAuth client when reconnecting.
       </p>
     </div>
   );

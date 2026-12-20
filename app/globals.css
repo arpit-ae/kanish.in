@@ -1004,3 +1004,36 @@ details button.pale {
 .entry input,.entry .primary{min-height:50px}
 .entry small{color:#62627a;font-size:12px;line-height:1.55;border-top:1px solid var(--line);padding-top:16px}
 .entry [role=alert]{color:#ac2041}
+.drivePage{align-items:start;background:#f3f3fa}
+.driveCard{width:min(100%,900px)}
+.storage{display:grid;gap:18px;min-width:0;border-block:1px solid var(--line);padding:24px 0}
+.storage>*{min-width:0}
+.storageHead,.usage,.storageTools,.driveName,.driveActions,.driveActions form,.storageTools label,.health{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.storageHead,.usage{justify-content:space-between}
+.storage h2{margin:3px 0;font-size:1.35rem}
+.storage small,.storageStats span{font-size:.81rem;color:#65627c}
+.storageHead small{font-weight:700;letter-spacing:.09em;color:#5b42b1;font-size:.7rem}
+.storageStats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.storageStats div{background:#f2efff;padding:16px;border-radius:16px;display:grid;align-content:space-between;gap:8px}
+.storageStats b{font-size:clamp(1rem,3vw,1.45rem);letter-spacing:-.04em}
+.storage details{background:#f7f8fb;border-radius:12px;padding:14px;font-size:.9rem}
+.storage summary{font-weight:600}
+.storageTools label{flex:1;flex-wrap:nowrap;min-width:155px;border:1px solid var(--line);border-radius:12px;padding-left:10px}
+.storageTools input{width:100%;border:0;background:none}
+.storageTools select,.driveActions input{border:1px solid var(--line);padding:8px;border-radius:9px;background:#fff;color:inherit}
+.driveRow{padding:20px;border:1px solid #deddea;border-radius:18px;display:grid;gap:10px}
+.driveName{flex-wrap:nowrap;min-width:0}
+.driveName strong{display:block;overflow-wrap:anywhere}
+.driveName svg{flex-shrink:0;color:#6347bf}
+.health{background:#e2f6ef;color:#06604c;border-radius:22px;font-size:.79rem;font-weight:600;padding:6px 10px}
+.health.warn{background:#fff1de;color:#994400}
+.health.off{color:#636478;background:#eeeef4}
+.usage,.driveActions,.storageTools{font-size:.88rem}
+.driveBar{background:#edebf7;height:8px;border-radius:9px;overflow:hidden}
+.driveBar div{height:100%;border-radius:9px}
+.driveActions{border-top:1px solid var(--line);padding-top:10px;gap:6px}
+.driveActions input{width:63px;text-align:center}
+.driveActions button,.storageTools button{color:#5638ac;font-weight:600;background:#f4f1ff}
+.driveActions .unlink{background:none;color:#a5324f}
+.storage button:disabled{opacity:.45}
+@media(max-width:560px){.storageStats div{padding:10px}.storageStats{gap:5px}.driveRow{padding:13px}.driveCard{padding:15px}.storageTools label{flex-basis:100%}.storageStats span{font-size:.73rem}}
