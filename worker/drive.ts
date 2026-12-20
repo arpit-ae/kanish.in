@@ -19,13 +19,17 @@ export async function google(
   const h = new Headers(init.headers);
   h.set("Authorization", "Bearer " + token);
   const res = await fetch(url, { ...init, headers: h });
+  if(res.status===403){
+    const reason:any=await res.clone().json().catch(()=>null)
+    if(reason?.error?.errors?.some((x:any)=>x.reason==="storageQuotaExceeded"))throw new Problem("Your Google Drive is full.",507)
+  }
   if (res.status === 404)
     throw new Problem("That item is no longer available", 404);
   if (res.status === 429)
     throw new Problem("Storage busy. Wait a moment and try again.", 429);
   if (!res.ok)
     throw new Problem(
-      "Drive request failed. Check the owner connection and storage.",
+      "Drive request failed. Check your Google Drive connection and storage.",
       503,
     );
   return res;

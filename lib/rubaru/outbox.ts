@@ -1,4 +1,4 @@
-export type Packet={room:string;id:string;at:number;box:string;file?:Blob}
+export type Packet={room:string;id:string;at:number;box:string;file?:Blob;kind?:string}
 let opened:Promise<IDBDatabase>|undefined
 function open(){
  return opened??=new Promise<IDBDatabase>((resolve,reject)=>{

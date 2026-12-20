@@ -34,7 +34,7 @@ import { people, demoIds } from "../lib/rubaru/local";
 import {
   Avatar,
   Create,
-  DriveSetup,
+
   Gate,
   Info,
   Modal,
@@ -54,7 +54,7 @@ type Dialog =
   | "info"
   | "remove"
   | "demo"
-  | "drive"
+
   | "image"
   | null;
 const titles = {
@@ -63,7 +63,7 @@ const titles = {
   info: "Chat details",
   remove: "Delete message?",
   demo: "Demo profiles",
-  drive: "Google Drive setup",
+
   image: "Photo",
 };
 const statusMsg: Record<string, string> = {
@@ -121,28 +121,8 @@ function preview(s: Session, p: Panel) {
   );
 }
 export default function Inbox({ sandbox = false }: { sandbox?: boolean }) {
-  const [session, S] = useState<Session>(),
-    [err, E] = useState(""),
-    [owner, Owner] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    boot(sandbox)
-      .then((s) => {
-        if (alive) S(s);
-      })
-      .catch((e) => {
-        if (alive) {
-          E(failure(e));
-          if (!sandbox)
-            rpc({ op: "status" })
-              .then((t) => Owner(t.admin && t.canSetup))
-              .catch(() => {});
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const [session,S]=useState<Session>(),[err,E]=useState("")
+  useEffect(()=>{let alive=true;boot(sandbox).then(v=>{if(alive)S(v)}).catch(e=>{if(alive)E(failure(e))});return()=>{alive=false}},[])
   if (!session)
     return (
       <main className="launch">
@@ -150,11 +130,7 @@ export default function Inbox({ sandbox = false }: { sandbox?: boolean }) {
         {err ? (
           <>
             <p role="alert">{err}</p>
-            {owner && (
-              <div className="gate">
-                <DriveSetup available />
-              </div>
-            )}
+            <a href="/rubaru/google">Reconnect Google</a><Exit/>
             <button className="primary" onClick={() => location.reload()}>
               Retry
             </button>
@@ -215,7 +191,7 @@ function Messenger({
     read = useRef<Record<string, number>>({}),
     opened = useRef(false),
     atBottom = useRef(true);
-  type Outgoing = {id:string;room:string;text:string;at:number;waiting?:boolean;retry?:()=>void}
+  type Outgoing = {id:string;room:string;text:string;at:number;waiting?:boolean;storage?:boolean;retry?:()=>void}
   const [sending,setSending]=useState<Outgoing[]>([])
   const uploads=useRef(new Map<string,Promise<void>>())
   useEffect(()=>{
@@ -458,6 +434,21 @@ function Messenger({
     window.addEventListener("focus", mark);
     return () => window.removeEventListener("focus", mark);
   }, [current, dialog, find, sending,incoming]);
+  useEffect(()=>{
+    if(status.demo)return
+    let closed=false
+    async function inspect(){
+     try{
+      const {rules,percent}=await rpc({op:'myDrive'})
+      if(closed||percent==null||percent<rules[0])return
+      const label=percent>=rules[6]?'All messages queued':percent>=rules[5]?'Text only':percent>=rules[4]?'Media paused':percent>=rules[3]?'Video paused':percent>=rules[2]?'Critical storage alert':percent>=rules[1]?'Storage warning':'Storage notice'
+      E(label+' · '+percent.toFixed(1)+'% of your Google storage used. Check Profile.')
+     }catch{}
+    }
+    void inspect()
+    const timer=setInterval(inspect,6*3600000)
+    return ()=>{closed=true;clearInterval(timer)}
+  },[me])
   const lifetime=useRef(new AbortController())
   useEffect(()=>{
     const controller=lifetime.current=new AbortController()
@@ -494,11 +485,11 @@ function Messenger({
       const task=previous.then(async()=>{
         const result=await ready
         if("error" in result)throw result.error
-        const {box,file}=result.packet
+        const {box,file,kind}=result.packet
         let confirmed:View|undefined
         const upload=async()=>{
           signal.throwIfAborted()
-          const {post}=await api({op:"send",room,nonce:id,box},file)
+          const {post}=await api({op:"send",room,nonce:id,box,kind},file)
           if(post?.nonce!==id||post.author!==me||post.thread!==room)throw Error("Save could not be confirmed")
           confirmed=post
         }
@@ -517,9 +508,25 @@ function Messenger({
         setSending(list=>list.filter(m=>m.id!==id))
         emit(room,"sync",id)
         if(uploads.current.get(room)===task)void refresh(room,false,undefined,true)
-      }).catch(()=>{
+      }).catch((error:unknown)=>{
         if(signal.aborted)return
         emit(room,"cancel",id)
+        if(error instanceof Problem&&error.code===507){
+          setSending(list=>list.map(m=>m.id===id?{...item,storage:true}:m))
+          E(error.message)
+          const resume=()=>{
+            clearTimeout(timer)
+            window.removeEventListener("rubaru-space",resume)
+            window.removeEventListener("online",resume)
+            signal.removeEventListener("abort",resume)
+            if(!signal.aborted)start()
+          }
+          const timer=setTimeout(resume,120000)
+          window.addEventListener("rubaru-space",resume)
+          window.addEventListener("online",resume)
+          signal.addEventListener("abort",resume)
+          return
+        }
         setSending(list=>list.map(m=>m.id===id?{...item,retry:start}:m))
       }).finally(()=>{
         running=false
@@ -547,9 +554,9 @@ function Messenger({
     setSending(list=>[...list,item])
     lastTyping.current=0
     schedule(item,async()=>{
-      const {box,file}=await seal(t,me,id,false,text,s.key!,current.keys,attachment)
+      const {box,file,content}=await seal(t,me,id,false,text,s.key!,current.keys,attachment)
       if(!attachment)emit(room,"draft",id,box)
-      return {room,id,at:item.at,box,file}
+      return {room,id,at:item.at,box,file,kind:content.kind}
     })
   }
   async function erase() {
@@ -615,7 +622,7 @@ function Messenger({
     (m) => !find || m.text.toLowerCase().includes(within.toLowerCase()),
   );
   const close = () => Show(null);
-  const showPreview = () => Show(status.admin ? "drive" : "demo");
+  const showPreview = () => Show("demo");
   return (
     <main
       className={"shell" + (selected ? " selected" : "")}
@@ -918,7 +925,7 @@ function Messenger({
                     <div className="bubble"><span>{m.text}</span><time>{clock(m.at)}{" "}
                       {m.retry?<><button className="link" onClick={m.retry}>Not saved · Retry</button>
                       <button aria-label="Dismiss failed message" onClick={async()=>{await forget(me,m.id);setSending(list=>list.filter(x=>x.id!==m.id))}}>×</button></>
-                      :<>{m.waiting?"Waiting to retry · ":""}<Check aria-label="Sending" size={16}/></>}
+                      :<>{m.storage?"Waiting for Drive space · ":m.waiting?"Waiting to retry · ":""}<Check aria-label="Sending" size={16}/></>}
                     </time></div>
                   </div>
                 ))}
@@ -981,9 +988,6 @@ function Messenger({
               }}
               drive={() => location.assign("/rubaru/owner")}
             />
-          )}
-          {dialog === "drive" && status.admin && (
-            <DriveSetup available={s.status.canSetup} />
           )}
           {dialog === "new" && (
             <Create

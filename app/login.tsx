@@ -1,46 +1,37 @@
 "use client"
 import {useEffect,useState} from 'react'
 import Inbox from './inbox'
-import Drive from './drive/page'
-type State={enabled:boolean;signed:boolean;owner:boolean}
-async function call(data:object){
- const r=await fetch('/rubaru/email-auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store'})
- const v=await r.json() as State & {error?:string;challenge:string}
- if(!r.ok)throw Error(v.error||'Please try again.')
- return v
+import Users from './drive/page'
+type State={signed:boolean;owner:boolean}
+async function session(exit=false){
+ const r=await fetch('/rubaru/session'+(exit?'?logout':''),{method:'POST',cache:'no-store'})
+ if(!r.ok)throw Error('Session check failed. Reload to try again.')
+ return await r.json() as State
 }
 export function Exit(){
- return <button onClick={async()=>{await call({op:'logout'});location.replace('/rubaru/')}}>Sign out</button>
+ return <button onClick={async()=>{await session(true);location.replace('/rubaru/')}}>Sign out</button>
+}
+const reasons:Record<string,string>={
+ configuration:'Google sign-in is unavailable. Please contact the app owner.',
+ cancelled:'Sign-in was cancelled or expired. Please try again.',
+ account:'Google could not confirm this account. Try again with a verified Google account.',
+ drive:'Allow Drive access to connect your private Rubaru folder. If you already use Rubaru, restore the original folder and try again.',
+ sync:'Your existing account could not be loaded. Please retry. Your previous messages were not removed.'
 }
 export default function Login(){
- const [state,S]=useState<State>(),[err,E]=useState(''),[busy,B]=useState(false),[challenge,C]=useState(''),[mail,M]=useState(''),[code,P]=useState(''),[seconds,T]=useState(0)
- useEffect(()=>{call({op:'state'}).then(v=>{
-  if(location.pathname==='/rubaru/owner'&&!v.owner)location.replace('/rubaru/')
-  else S(v)
- }).catch(()=>E('Could not check login. Please reload.'))},[])
- useEffect(()=>{if(seconds>0){const t=setTimeout(()=>T(seconds-1),1000);return()=>clearTimeout(t)}},[seconds])
- if(state?.signed)return state.owner&&location.pathname==='/rubaru/owner'?<Drive/>:<Inbox/>
- async function submit(verify:boolean){
-  B(true);E('')
-  try{
-   if(verify){const v=await call({op:'verify',challenge,code,mail});location.replace(v.owner?'/rubaru/owner':'/rubaru/');return}
-   const result=await call({op:'send',mail})
-   C(result.challenge);T(60);P('')
-  }catch(e){E(e instanceof Error?e.message:'Please retry.')}finally{B(false)}
- }
- return <main className="launch entry"><form className="gate" onSubmit={e=>{e.preventDefault();if(!busy)void submit(!!challenge)}}>
- <div className="brand"><img src="/rubaru/favicon.svg" width="42" alt=""/>Rubaru</div>
- <h1>{challenge?'Check your Gmail':'Sign in with Gmail'}</h1>
- {!state?<p>{err?'':'Checking sign-in…'}</p>:!state.enabled?<p>Login is temporarily unavailable.</p>:<>
- {challenge?<><p>Enter the six-digit code sent to <b>{mail}</b>. It expires in five minutes.</p>
- <input autoFocus required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} placeholder="6-digit code" aria-label="Gmail code" value={code} onChange={e=>P(e.target.value.replace(/\D/g,''))}/></>:<>
- <label htmlFor="gmail">Gmail address</label>
- <input id="gmail" type="email" autoComplete="email" required placeholder="you@gmail.com" value={mail} onChange={e=>M(e.target.value)}/>
- <p>We’ll send a six-digit sign-in code to your Gmail.</p></>}
- <button disabled={busy} className="primary">{busy?'Please wait…':challenge?'Verify and sign in':'Send code'}</button>
- {challenge&&<div className="row"><button type="button" disabled={busy||seconds>0} onClick={()=>submit(false)}>{seconds?'Resend in '+seconds+'s':'Resend code'}</button><button type="button" disabled={busy} onClick={()=>{C('');P('');E('')}}>Change Gmail</button></div>}
- <small>By signing in, you agree to encrypted key backup for chat recovery on new devices. Rubaru’s server can decrypt this backup.</small>
- </>}
- {err&&<p role="alert">{err}</p>}
- </form></main>
+ const [state,S]=useState<State>(),[error,E]=useState('')
+ useEffect(()=>{
+  const reason=new URLSearchParams(location.search).get('login')
+  if(reason&&Object.hasOwn(reasons,reason)){E(reasons[reason]);history.replaceState(null,'',location.pathname)}
+  session().then(v=>S(v)).catch(x=>E(x.message))
+ },[])
+ if(state?.signed)return state.owner&&location.pathname==='/rubaru/owner'?<Users/>:<Inbox/>
+ return <main className="launch entry"><section className="gate">
+ <div className="brand"><img src="/rubaru/favicon.svg" width="44" alt=""/>Rubaru</div>
+ <h1>Your chats, your Drive</h1>
+ <p>Sign in once to connect your Google account and store your encrypted messages and attachments in a private Rubaru folder.</p>
+ {error&&<p role="alert">{error}</p>}
+ {state?<a className="googleButton" href="/rubaru/google"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285f4" d="M22.6 12.2c0-.8 0-1.5-.2-2.2H12v4.2h6a5 5 0 0 1-2.2 3.3v2.8h3.6a10.7 10.7 0 0 0 3.2-8.1"/><path fill="#34a853" d="M12 23c3 0 5.5-1 7.4-2.7l-3.6-2.8A6.7 6.7 0 0 1 5.7 14H2v2.9A11 11 0 0 0 12 23"/><path fill="#fbbc05" d="M5.7 14a7 7 0 0 1 0-4V7.1H2a11 11 0 0 0 0 9.8z"/><path fill="#ea4335" d="M12 5.3c1.7 0 3.1.6 4.3 1.7l3.2-3.1A11 11 0 0 0 2 7.1L5.7 10A6.6 6.6 0 0 1 12 5.3"/></svg>Continue with Google</a>:<p>Checking session…</p>}
+ <details><summary>Privacy and account access</summary><p>Rubaru can access Drive files it creates or you explicitly share with it. It stores a copy of encrypted messages for delivery, membership records and an encrypted key backup for device recovery. The server can decrypt this backup. Owners see account information in the directory. Earlier messages remain in their original storage.</p></details>
+ </section></main>
 }

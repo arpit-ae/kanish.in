@@ -11,10 +11,11 @@ try {
  const r=await mf.dispatchFetch('https://kanish.in/rubaru'+path)
  assert.equal(r.status,200);await r.arrayBuffer()
  }
- for(const path of ['email-auth','rubaru-api']){
+ for(const path of ['session','rubaru-api']){
  const r=await mf.dispatchFetch('https://kanish.in/rubaru/'+path,{method:'POST',headers:{Origin:'https://kanish.in','Content-Type':'application/json','oai-authenticated-user-id':'fake'},body:'{"op":"state"}'})
- if(path==='email-auth')assert.deepEqual(await r.json(),{signed:false,enabled:true,owner:false})
+ if(path==='session')assert.deepEqual(await r.json(),{signed:false,owner:false})
  else assert.equal(r.status,401)
  }
+ assert.equal((await mf.dispatchFetch('https://kanish.in/rubaru/email-auth',{method:'POST'})).status,404)
  console.log('Worker routes and authentication passed')
 } finally{await mf.dispose()}

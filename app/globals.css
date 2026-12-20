@@ -1037,3 +1037,12 @@ details button.pale {
 .driveActions .unlink{background:none;color:#a5324f}
 .storage button:disabled{opacity:.45}
 @media(max-width:560px){.storageStats div{padding:10px}.storageStats{gap:5px}.driveRow{padding:13px}.driveCard{padding:15px}.storageTools label{flex-basis:100%}.storageStats span{font-size:.73rem}}
+.entry .googleButton{width:100%;display:flex;align-items:center;justify-content:center;gap:12px;border:1px solid #747775;border-radius:28px;min-height:48px;color:#1f1f1f;background:#fff;font-weight:550;text-decoration:none;margin:6px 0}
+.entry .googleButton:hover{background:#f5f7ff}
+.entry details{font-size:.83rem;color:#54546c}
+.entry details p{padding-top:12px}
+.driveCard header{display:flex;justify-content:space-between;align-items:center}
+.driveCard header strong{display:flex;gap:8px;align-items:center}
+.driveRow{overflow-wrap:anywhere}
+.stack progress{width:100%;accent-color:#6645df}
+.rule{display:flex;align-items:center;gap:6px}.rule input{width:80px;margin-left:auto}.driveCard .storage h1{margin:0}

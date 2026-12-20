@@ -1,16 +1,13 @@
+import {storageInfo} from './limits.ts'
 import { act, check, limit, Problem } from "../lib/rubaru/model.ts";
-import { google, initDrive, checkFolder, repo } from "./drive.ts";
+import { personal, drive, importLegacy } from "./personal.ts";
+import { google, initDrive } from "./drive.ts";
 
-type Client = { client_id: string; client_secret: string };
-type Grant = Client & {
-  refresh_token: string;
-  folder: string;
-  driveId: string;
-};
 export type Environment = {
   RUBARU_VAULT?: string;
   RUBARU_OWNER?: string;
   LIVE_SIGN?: string;
+  index:(op:string,v:any)=>Promise<any>;
   GRANTS?: R2Bucket;
 };
 const enc = new TextEncoder();
@@ -63,14 +60,14 @@ export async function vault(e: Environment) {
     },
   };
 }
-async function exchange(params: Record<string, string>) {
+export async function exchange(params: Record<string, string>) {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     body: new URLSearchParams(params),
   });
   check(
     res.ok,
-    "Google authorization expired or failed. Ask the owner to reconnect Drive.",
+    "Google authorization expired or failed. Sign in again to reconnect your Drive.",
     503,
   );
   const t: any = await res.json();
@@ -84,174 +81,88 @@ const baseHeaders = {
 };
 const reply = (x: any, status = 200, headers = {}) =>
   Response.json(x, { status, headers: { ...baseHeaders, ...headers } });
-const cookie = "__Host-rubaru_drive=";
-const grantName = "owner/drive.v1";
-const indexKey="owner/storage.v1"
-type Stats={email:string;limit:number|null;used:number|null;drive:number|null;checked:number}
-type Slot={id:string;driveId:string;token?:string;stats?:Stats;paused?:boolean;error?:boolean;threshold?:number}
-async function quota(token:string){
- const a:any=await (await google(token,"https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress),storageQuota(limit,usage,usageInDrive)")).json()
- check(a.user?.permissionId,"Google account identity unavailable",409)
- const bytes=(x:unknown)=>typeof x==="string"&&/^\d+$/.test(x)?Number(x):null
- return {driveId:String(a.user.permissionId),stats:{email:String(a.user.emailAddress||""),limit:bytes(a.storageQuota?.limit),used:bytes(a.storageQuota?.usage),drive:bytes(a.storageQuota?.usageInDrive),checked:Date.now()}}
+const cookie='__Host-rubaru-session'
+const stateCookie='__Host-rubaru-google'
+function lookup(req:Request,name:string){
+ return req.headers.get('cookie')?.split(/;\s*/).find(c=>c.startsWith(name+'='))?.slice(name.length+1)
 }
-async function storage(e:Environment){
+function set(name:string,value:string,age:number){
+ return name+'='+value+'; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age='+age
+}
+function redirect(location:string,cookies:string[]=[]){
+ const headers=new Headers({...baseHeaders,Location:location})
+ for(const c of cookies)headers.append('Set-Cookie',c)
+ return new Response(null,{status:303,headers})
+}
+export async function session(req:Request,e:Environment){
+ const encoded=lookup(req,cookie)
+ if(encoded)try{
+  const value=await (await vault(e)).open('google-session-v1',encoded)
+  if(value.exp>Date.now()&&value.sub&&value.email&&value.me)return value
+ }catch{}
+ return null
+}
+export async function handle(req:Request,e:Environment){
+ const url=new URL(req.url),route=url.pathname
+ const back='/rubaru/',redirect_uri=url.origin+'/rubaru/drive-return'
  const safe=await vault(e),bucket=e.GRANTS!
- const primary=await bucket.get(grantName)
- check(primary,"Connect your primary Drive first.",409)
- const main:Grant=await safe.open("drive",await primary.text())
- async function read(){
-  const file=await bucket.get(indexKey)
-  const slots:Slot[]=file?await safe.open(indexKey,await file.text()):[{id:"primary",driveId:main.driveId}]
-  check(slots[0]?.driveId===main.driveId,"Primary identity changed.",409)
-  return {slots,file}
- }
- async function update(change:(slots:Slot[])=>void){
-  for(let n=0;n<5;n++){
-   const {slots,file}=await read()
-   change(slots)
-   check(slots.length<=100,"100 Drive accounts already connected.",409)
-   const sealed=await safe.seal(indexKey,slots)
-   if(await bucket.put(indexKey,sealed,{onlyIf:file?{etagMatches:file.etag}:{etagDoesNotMatch:"*"}}))return slots
-  }
-  throw new Problem("Dashboard busy. Refresh and retry.",409)
- }
- const view=(slots:Slot[])=>({max:100,slots:slots.map(({id,stats,paused,error,threshold})=>({id,stats,paused:!!paused,error:!!error,threshold:threshold??85}))})
- function find(slots:Slot[],id:string){
-  const slot=slots.find(x=>x.id===id)
-  check(slot,"Drive no longer connected.",404)
-  return slot
- }
- async function manage(input:any){
-  const {id,action}=input
-  const {slots}=await read()
-  if(action==="list")return view(slots)
-  const old=find(slots,id)
-  if(action==="refresh"){
-   check(!old.paused,"Resume monitoring first.",409)
-   let result:Stats|undefined
-   try{
-    const oauth=await exchange({client_id:main.client_id,client_secret:main.client_secret,refresh_token:old.token||main.refresh_token,grant_type:"refresh_token"})
-    const info=await quota(oauth.access_token)
-    check(info.driveId===old.driveId,"Reconnect the same Google account.",409)
-    result=info.stats
-   }catch{}
-   return view(await update(rows=>{
-    const x=find(rows,id)
-    if(x.paused||x.token!==old.token)return
-    x.error=!result
-    if(result)x.stats=result
-   }))
-  }
-  return view(await update(rows=>{
-   const x=find(rows,id)
-   if(action==="limit"){
-    check(Number.isInteger(input.percent)&&input.percent>=1&&input.percent<=100,"Choose 1–100%.")
-    x.threshold=input.percent
-    return
+ if(route==='/google'||route==='/drive-return'){
+  let reason='configuration'
+  try{
+   check(req.method==='GET','Method',405)
+   const config=await bucket.get('owner/drive.v1')
+   check(config,'Missing app client',503)
+   const {client_id,client_secret}=await safe.open('drive',await config.text())
+   if(route==='/google'){
+    const verifier=random(),state=random()
+    const params=new URLSearchParams({client_id,redirect_uri,response_type:'code',access_type:'offline',prompt:'select_account consent',state,
+     scope:'openid email profile https://www.googleapis.com/auth/drive.file',code_challenge_method:'S256',
+     code_challenge:url64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))))})
+    return redirect('https://accounts.google.com/o/oauth2/v2/auth?'+params,[set(stateCookie,await safe.seal('google-state',{verifier,state,exp:Date.now()+600000}),600)])
    }
-   check(id!=="primary","Primary chat Drive is protected.",403)
-   if(action==="remove")rows.splice(rows.indexOf(x),1)
-   else if(action==="pause"||action==="resume")x.paused=action==="pause"
-   else throw new Problem("Unknown action",400)
-  }))
+   reason='cancelled'
+   const code=url.searchParams.get('code')
+   const ctx=await safe.open('google-state',lookup(req,stateCookie)||'')
+   check(code&&ctx.state===url.searchParams.get('state')&&ctx.exp>Date.now(),'Expired')
+   reason='account'
+   const token=await exchange({client_id,client_secret,code,code_verifier:ctx.verifier,redirect_uri,grant_type:'authorization_code'})
+   const info=await fetch('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:'Bearer '+token.access_token}})
+   check(info.ok)
+   const u:any=await info.json()
+   check(typeof u.sub==='string'&&u.sub.length&&typeof u.email==='string'&&u.email_verified===true,'Verified Google account required')
+   const email=u.email.trim().toLowerCase()
+   const hash=await sha(email)
+   const prior=email.endsWith('@gmail.com')?await bucket.get('account/'+hash):null
+   const id=prior?(await safe.open('account:'+hash,await prior.text())).id:'google:'+u.sub
+   const me=(await sha('rubaru-v1:'+id)).slice(0,24)
+   reason='drive'
+   const key='personal/'+me,record=await bucket.get(key)
+   const old=record?await safe.open(key,await record.text()):null
+   check(!old||old.sub===u.sub,'Account mismatch')
+   const refresh_token=token.refresh_token||old?.refresh_token
+   check(refresh_token,'Offline consent needed')
+   const access=await exchange({client_id,client_secret,refresh_token,grant_type:'refresh_token'})
+   const link=await initDrive(access.access_token,old)
+   check(await bucket.put(key,await safe.seal(key,{client_id,client_secret,refresh_token,sub:u.sub,...link}),{onlyIf:record?{etagMatches:record.etag}:{etagDoesNotMatch:'*'}}),'Concurrent login')
+   reason='sync'
+   if(prior)await importLegacy(e,me)
+   await e.index('login',{uid:me,email,name:String(u.name||'').slice(0,80),now:Date.now()})
+   const value=await safe.seal('google-session-v1',{me,email,sub:u.sub,exp:Date.now()+2592000000})
+   return redirect(back,[set(cookie,value,2592000),set(stateCookie,'',0)])
+  }catch{return redirect(back+'?login='+reason,[set(stateCookie,'',0)])}
  }
- async function begin(target:string){
-  const {slots}=await read()
-  if(target==="new")check(slots.length<100,"100 accounts already connected.",409)
-  else {check(target!=="primary","Use primary reconnect.",409);find(slots,target)}
-  return {client_id:main.client_id,client_secret:main.client_secret}
+ const user=await session(req,e)
+ if(route==='/session'){
+  if(req.method!=='POST'||req.headers.get('origin')!==url.origin)return reply({error:'Denied'},403)
+  if(url.searchParams.has('logout'))return reply({ok:true},200,{'Set-Cookie':set(cookie,'',0)})
+  return reply({signed:!!user,owner:!!user&&await isOwner(e,user.email)})
  }
- async function finish(target:string,access:string,token:string){
-  const info=await quota(access)
-  if(target==="new"&&(await read()).slots.some(x=>x.driveId===info.driveId))return "duplicate"
-  if(target!=="new"&&find((await read()).slots,target).driveId!==info.driveId)return "mismatch"
-  await update(rows=>{
-   if(target==="new"){
-    check(!rows.some(x=>x.driveId===info.driveId),"Already connected",409)
-    rows.push({...info,id:crypto.randomUUID(),token})
-   }else{
-    const x=find(rows,target)
-    check(x.id!=="primary"&&x.driveId===info.driveId,"Account mismatch",409)
-    Object.assign(x,{token,stats:info.stats,error:false,paused:false})
-   }
-  })
-  return "linked"
- }
- return {manage,begin,finish}
+ if(!user)return reply({error:'Sign in with Google'},401)
+ return chat(req,e,user)
 }
-
-let cache: { etag: string; access: string; until: number } | undefined;
-export async function chat(req: Request, e: Environment) {
-  const url = new URL(req.url),
-    callback = url.pathname === "/drive-return";
-  const done = (flag: string) =>
-    new Response(null, {
-      status: 303,
-      headers: {
-        ...baseHeaders,
-        Location: "/rubaru/owner?result=" + flag,
-        "Set-Cookie":
-          cookie + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
-      },
-    });
-  try {
-    const uid = req.headers.get("oai-authenticated-user-id");
-    check(uid, "Please sign in again", 401);
-    const email = req.headers
-      .get("oai-authenticated-user-email")
-      ?.trim()
-      .toLowerCase();
-    const admin = await isOwner(e,email);
-    const me = (await sha("rubaru-v1:" + uid)).slice(0, 24);
-    const redirect_uri = url.origin + "/rubaru/drive-return";
-    const canSetup = !!(e.GRANTS && e.RUBARU_VAULT && e.RUBARU_OWNER);
-    if (callback) {
-      check(admin && canSetup && req.method === "GET", "Owner only", 403);
-      const value = req.headers
-        .get("cookie")
-        ?.split(/;\s*/)
-        .find((c) => c.startsWith(cookie))
-        ?.slice(cookie.length);
-      if (!value || !url.searchParams.get("code")) return done("cancelled");
-      const safe = await vault(e);
-      const { client_id, client_secret, verifier, state, expires, owner, target } =
-        await safe.open("oauth", value);
-      check(
-        owner === me &&
-          expires > Date.now() &&
-          state === url.searchParams.get("state"),
-        "Approval expired",
-      );
-      const t = await exchange({
-        client_id,
-        client_secret,
-        code_verifier: verifier,
-        redirect_uri,
-        code: url.searchParams.get("code")!,
-        grant_type: "authorization_code",
-      });
-      check(t.refresh_token, "Offline permission is required");
-      const old = await e.GRANTS!.get(grantName);
-      const prior: Grant | undefined = old
-        ? await safe.open("drive", await old.text())
-        : undefined;
-      if (prior && prior.client_id !== client_id) return done("original");
-      // Check actual offline access before saving a grant. Never replace a
-      // working connection with an authorization that cannot be renewed.
-      const offline = await exchange({client_id,client_secret,grant_type:"refresh_token",refresh_token:t.refresh_token})
-      if(target)return done(await (await storage(e)).finish(target,offline.access_token,t.refresh_token))
-      const link = await initDrive(offline.access_token, prior);
-      const sealed = await safe.seal("drive", {
-        client_id,
-        client_secret,
-        refresh_token: t.refresh_token,
-        ...link,
-      });
-      await e.GRANTS!.put(grantName, sealed);
-      cache = undefined;
-      return done("connected");
-    }
+async function chat(req:Request,e:Environment,user:{me:string;email:string}){
+ try{
+  const me=user.me,admin=await isOwner(e,user.email),url=new URL(req.url)
     check(
       req.method === "POST" && req.headers.get("origin") === url.origin,
       "Origin mismatch",
@@ -281,72 +192,23 @@ export async function chat(req: Request, e: Environment) {
       check(str.length < 23000, "Message too large", 413);
       input = JSON.parse(str);
     }
-    if(input.op==="storage"){
-      check(admin&&canSetup,"Owner only",403)
-      return reply(await (await storage(e)).manage(input))
+
+    if(input.op==="legacyUsers"){
+      check(admin,"Owner only",403)
+      check(!input.page||typeof input.page==="string"&&input.page.length<4000)
+      const archive=(await drive(e,"legacy")).store
+      const result=await archive.list({type:"user"},50,input.page)
+      return reply({rows:result.rows.map(r=>({uid:r.tags.uid,name:JSON.parse(r.data).name,joined:r.at})),next:result.next})
     }
-    if (input.op === "connect" || input.op === "reconnect" || input.op==="addStorage") {
-      check(admin && canSetup, "Owner only", 403);
-      let {client_id,client_secret}=input
-      let target:string|undefined
-      if(input.op==="addStorage"){
-        target=String(input.id||"new")
-        const credentials=await (await storage(e)).begin(target)
-        client_id=credentials.client_id
-        client_secret=credentials.client_secret
-      }
-      if(input.op==="reconnect"){
-        const existing=await e.GRANTS!.get(grantName)
-        check(existing,"Start with the Google OAuth client file.",409)
-        const saved:Grant=await (await vault(e)).open("drive",await existing.text())
-        client_id=saved.client_id
-        client_secret=saved.client_secret
-      }
-      check(
-        typeof client_id === "string" &&
-          /^[a-z0-9.-]{8,190}\.apps\.googleusercontent\.com$/.test(client_id) &&
-          typeof client_secret === "string" &&
-          client_secret.length >= 12 &&
-          client_secret.length < 250,
-        "Choose a Google Web application client JSON file",
-      );
-      const verifier = random(),
-        state = random();
-      const safe = await vault(e);
-      const encrypted = await safe.seal("oauth", {
-        client_id,
-        client_secret,
-        owner: me,
-        target,
-        verifier,
-        state,
-        expires: Date.now() + 600000,
-      });
-      const p = new URLSearchParams({
-        client_id,
-        redirect_uri,
-        response_type: "code",
-        state,
-        scope: "https://www.googleapis.com/auth/drive.file",
-        access_type: "offline",
-        prompt: "consent select_account",
-        code_challenge_method: "S256",
-        code_challenge: url64(
-          new Uint8Array(
-            await crypto.subtle.digest("SHA-256", enc.encode(verifier)),
-          ),
-        ),
-      });
-      return reply(
-        { url: "https://accounts.google.com/o/oauth2/v2/auth?" + p },
-        200,
-        {
-          "Set-Cookie":
-            cookie +
-            encrypted +
-            "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600",
-        },
-      );
+    if(input.op==="directory"){
+      check(admin,"Owner only",403)
+      check(!input.after||/^[a-f0-9]{24}$/.test(input.after))
+      return reply(await e.index("directory",{after:input.after||""}))
+    }
+    if(input.op==="status")return reply({me,admin,canSetup:false,demo:false})
+    if(input.op==="myDrive"){
+      const {token}=await drive(e,me)
+      return reply({email:user.email,...await storageInfo(e,me,token,true,input.values)})
     }
     if(input.op==="deviceSync"){
       check(input.account===me,"Account changed. Sign in again.",403)
@@ -360,36 +222,9 @@ export async function chat(req: Request, e: Environment) {
       const record=await bucket.get(label)
       return reply(record?await safe.open(label,await record.text()):{identity:null})
     }
-    const file = canSetup ? await e.GRANTS!.get(grantName) : null;
-    if (input.op === "status")
-      return reply({ me, admin, canSetup:admin && canSetup, demo: !file });
-    const verify=input.op==="verifyDrive"
-    if(verify)check(admin,"Owner only",403)
-    check(input.account === me, "Account changed. Reload Rubaru.", 401);
-    check(file, "Drive is not connected", 503);
-    const grant: Grant = await (
-      await vault(e)
-    ).open("drive", await file.text());
-    if (verify || !cache || cache.etag !== file.etag || cache.until < Date.now()) {
-      const { client_id, client_secret, refresh_token } = grant;
-      const t = await exchange({
-        client_id,
-        client_secret,
-        refresh_token,
-        grant_type: "refresh_token",
-      });
-      await checkFolder(t.access_token,grant.folder)
-      cache = {
-        etag: file.etag,
-        access: t.access_token,
-        until: Date.now() + (t.expires_in - 120) * 1000,
-      };
-    }
-    if(verify){
-      await repo(cache.access,grant.folder).list({type:"room",["u"+me]:"1"},1)
-      return reply({verified:true,folder:grant.folder})
-    }
-    const result = await act(repo(cache.access, grant.folder), me, input, blob);
+
+    check(input.account===me,"Account changed. Reload Rubaru.",401)
+    const result=await act(personal(e,me,input.kind),me,input,blob)
     if(input.op==="live"){
       check(e.LIVE_SIGN,"Live service unavailable",503)
       const key=await crypto.subtle.importKey("jwk",JSON.parse(e.LIVE_SIGN),{name:"ECDSA",namedCurve:"P-256"},false,["sign"])
@@ -403,7 +238,6 @@ export async function chat(req: Request, e: Environment) {
       });
     return reply(result);
   } catch (err) {
-    if (callback) return done(err instanceof Problem && err.code===409?"original":err instanceof Problem && err.code===503?"permission":"failed");
     if (err instanceof Problem) return reply({ error: err.message }, err.code);
     if (err instanceof SyntaxError)
       return reply({ error: "Invalid request" }, 400);

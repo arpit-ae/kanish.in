@@ -1,21 +1,18 @@
 # Rubaru
-[Chat](https://kanish.in/rubaru) · [Owner dashboard](https://kanish.in/rubaru/owner)
+[Open Rubaru](https://kanish.in/rubaru/) · [User directory](https://kanish.in/rubaru/owner)
 
-This branch is an independent Cloudflare Workers application. Do not merge it into the domain homepage. Use Node 24 and npm.
+Production is on the rubaru branch. Do not replace the main domain homepage. Node 24, npm ci, npm run build, npm test. The built Worker uses edge.js and the root wrangler.toml. The other framework and preview files are historical examples. Review routes and secrets before deploying with npx wrangler deploy.
 
-    npm ci
-    npm run build
-    npm test
+## Google sign-in
+Google is the sole identity provider. The Web application OAuth redirect is https://kanish.in/rubaru/drive-return. The pre-existing installation provides its Google OAuth client through the sealed owner/drive.v1 record on the private VAULT object. Keep that record, the original OAuth client, the original archive and the existing RUBARU_VAULT secret intact. New installations require secure provisioning. The app requests openid, email, profile and drive.file. The previous email-code session is not accepted. If Google's consent screen is in Testing, only test accounts can sign in and grants may expire after seven days. Review consent publishing, privacy disclosures and API policies before onboarding others.
 
-The client entry is client.jsx. The production Worker entry is edge.js. It strips incoming identity headers, serves compiled assets, checks email sessions and forwards WebSocket upgrades. The standalone deployment uses the root wrangler.toml. The framework preview and separate relay examples are retained for reference only.
+## Data model
+The browser signs and encrypts messages before submission. New posts and media use the sender's own app folder. Google grants are individually sealed. Cloudflare stores directory data, profiles, membership, delivery metadata and encrypted message bodies in Durable Object SQLite. The server can decrypt the sealed identity backup for recovery. Media requires access to the sender's Drive. Do not delete files or revoke access if you need to keep media available. A Drive file deletion alone does not delete the service's delivery copy. The directory shows identity data for accounts that complete Google login. Admin APIs have no storage management or chat inspection feature. Deployment administrators remain trusted operators.
 
-## Configuration
-Keep secret values outside Git. For a new environment use Wrangler secret put for each variable listed in .env.example. RUBARU_OWNER is a comma-separated list of SHA-256 hex digests of normalized owner Gmail addresses. RUBARU_VAULT is a base64-encoded random 32-byte AES key. LIVE_SIGN contains a JSON private P-256 JWK matching the public key in relay/live.mjs. RESEND_KEY is a sending-only key for the sender domain set in edge.js. The first request seals the sender configuration in the vault. To rotate a sender key, also replace that sealed configuration. Keep vault and signing keys stable across releases.
+Existing Gmail accounts are matched using Google's verified Gmail address and their prior account mapping. Legacy profiles and rooms are indexed at login. Old posts are loaded read-only from the previous folder for room participants. No old files are moved or erased. Existing users may need to sign in on their original device to populate a missing key backup. Offline messages are encrypted in IndexedDB on that device and retried while Rubaru is open or when it reopens.
 
-Run npm run build and npx wrangler deploy after reviewing routes and bindings. This project shares the kanish.in origin with other pages. Only trusted apps should run on that origin. Route changes are limited to the two patterns listed in wrangler.toml. GitHub pushes do not deploy automatically.
+## Limits and deployment
+Profile shows individual Google quota and configurable personal thresholds. Checks run on inbox open and every six hours while active. Writes check quota with up to 60 seconds of caching. Media type is declared by the client because uploads are encrypted. A waiting message retries after storage is freed. No account switching, shared quota or quota reporting by email. The old Resend binding is unused. Keep LIVE_SIGN paired with the verification key in relay/live.mjs and keep RUBARU_OWNER set to the comma-separated SHA256 hex digests of normalized Google owner emails. Traffic uses /rubaru and /rubaru/* only.
 
-## Owner setup
-Enable Google Drive API, create a dedicated Web OAuth client and register https://kanish.in/rubaru/drive-return as its exact redirect URI. Configure consent for the owner. Sign in with the owner email at /rubaru/owner, select the client JSON privately and authorize Drive. Never commit OAuth credentials. Confirm connection before inviting users. Test with two accounts and reload to check persistence. Only Gmail inbox verification is supported. Both owners use the public sign-in page.
-
-## Storage
-RubaruVault uses SQLite-backed Durable Object storage for OTP limits, account mappings, sealed sender settings and the encrypted OAuth grant. RubaruRoom handles WebSocket delivery. Chat history resides in a private Google Drive folder. See lib/rubaru/model.ts for Profile, Thread and Post fields, worker/drive.ts for file mapping and lib/rubaru/secure.ts for encryption. Profiles and room metadata are distinct from encrypted content. After Gmail verification the server can decrypt an account-specific AES-GCM backup to restore the messaging identity. This is not end-to-end encryption against the server. Existing profiles without a backup need one sign-in on the original device. No production records or private keys are included. D1 and R2 are not required.
+## Android
+The Android package opens Rubaru in a browser Custom Tab where supported, with the normal browser as fallback. It shares the browser's Google sign-in and online service. It is not a separate native chat client. The Java source and manifest show the launcher behavior. For this fixed launcher run python android/package.py /private/key-directory Rubaru.apk with Python cryptography installed. The script encodes a fixed manifest and DEX rather than compiling Java. Keep the signing directory private and reuse it on updates. Verify with python android/verify.py Rubaru.apk and test installation on a device.

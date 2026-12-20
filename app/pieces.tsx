@@ -1,3 +1,4 @@
+import MyDrive from "./drive/panel"
 "use client";
 import {Exit} from "./login";
 import { useRef, useState, useEffect, type ReactNode } from "react";
@@ -335,6 +336,7 @@ export function Settings({
       >
         Save profile
       </button>
+      <MyDrive/>
       <label>My {s.status.demo ? "demo " : ""}Chat ID</label>
       <CopyText text={s.me} />
       {s.status.demo && (
@@ -355,58 +357,6 @@ export function Settings({
       ) : (
         <Exit/>
       )}
-    </div>
-  );
-}
-export function DriveSetup({ available }: { available: boolean }) {
-  const [err, E] = useState(""),
-    [busy, B] = useState(false);
-  const redirect = location.origin + "/rubaru/drive-return";
-  return (
-    <div className="stack">
-      <p lang="hi">यह सेटअप सिर्फ़ मालिक को करना है। बाकी लोगों की चैट भी इसी Drive में सेव होगी।</p>
-      <ol className="driveSteps" lang="hi">
-        <li><a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API</a> खोलें। Rubaru का प्रोजेक्ट चुनें या नया बनाएँ। <b>Enable</b> दबाएँ।</li>
-        <li>उसी प्रोजेक्ट में <a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/branding">Google Auth Platform</a> पर ऐप का नाम Rubaru रखें और अपना ईमेल दर्ज करें। निजी Gmail के लिए <b>External</b> चुनें। Testing में <a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/audience">Audience → Test users</a> में अपना Google खाता जोड़ें। Testing में सात दिन बाद दोबारा अनुमति माँगी जा सकती है।</li>
-        <li><a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/clients">Clients → Create client</a> में <b>Web application</b> चुनें। नीचे का पूरा पता <b>Authorized redirect URIs</b> में डालें।</li>
-      </ol>
-      <CopyText text={redirect}/>
-      <p lang="hi"><b>Create → Download JSON</b> दबाएँ। फ़ाइल नीचे चुनें और Google पर अपने खाते से अनुमति दें।</p>
-      <label className="primary upload">
-        {busy ? "Connecting…" : "Choose OAuth client JSON"}
-        <input
-          hidden
-          disabled={busy || !available}
-          type="file"
-          accept=".json,application/json"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (!f) return;
-            e.target.value = "";
-            B(true);
-            E("");
-            try {
-              if (f.size > 32000) throw Error("Invalid client file");
-              const client = JSON.parse(await f.text()).web;
-              if (!client?.redirect_uris?.includes(redirect))
-                throw Error("Use a Web client with the redirect URI above.");
-              const { url } = await rpc({
-                op: "connect",
-                client_id: client.client_id,
-                client_secret: client.client_secret,
-              });
-              window.location.assign(url);
-            } catch (x) {
-              E(failure(x));
-              B(false);
-            }
-          }}
-        />
-      </label>
-      {err && <p role="alert">{err}</p>}
-      <p>
-        Rubaru uses the drive.file scope for files it creates or that you explicitly open with it. Only encrypted connection credentials go in the Rubaru vault. Keep the same Google account and OAuth client when reconnecting.
-      </p>
     </div>
   );
 }

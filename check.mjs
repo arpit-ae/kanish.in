@@ -1,6 +1,8 @@
 // Offline integration test for Rubaru. All Google, network and credential storage operations are fakes.
+import {DatabaseSync} from 'node:sqlite'
+import {indexOp} from './worker/index-store.js'
 import assert from "node:assert/strict";
-import { chat } from "./worker/chat.ts";
+import {handle as chat,vault,sha} from "./worker/chat.ts";
 import {
   generate,
   keysFor,
@@ -13,25 +15,15 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 const origin = "https://rubaru.example";
 const identities = ["alice", "bob", "carol", "dani"];
-const env = {
-  RUBARU_VAULT: randomBytes(32).toString("base64"),
-  RUBARU_OWNER: createHash("sha256").update("alice@example.org").digest("hex"),
-  GRANTS: {
-    async put(k, v) {
-      this.value = v;
-    },
-    async get(k) {
-      return this.value ? { etag: "test", text: async () => this.value } : null;
-    },
-  },
-};
-function headers(name) {
-  return {
-    "oai-authenticated-user-id": name,
-    "oai-authenticated-user-email": name + "@example.org",
-    origin,
-  };
-}
+const db=new DatabaseSync(':memory:')
+const sql={exec(q,...args){return {toArray:()=>db.prepare(q).all(...args)}}}
+const kv=new Map(),sessions={}
+const env={RUBARU_VAULT:randomBytes(32).toString("base64"),RUBARU_OWNER:await sha("alice@gmail.com"),
+ index:async(op,v)=>indexOp({sql,transactionSync:f=>f()},op,v),
+ GRANTS:{async get(k){return kv.get(k)},async head(k){return kv.get(k)},async put(k,v){kv.set(k,{etag:crypto.randomUUID(),text:async()=>v});return true}}}
+const safe=await vault(env)
+await env.GRANTS.put("owner/drive.v1",await safe.seal("drive",{client_id:"12345678.apps.googleusercontent.com",client_secret:"pretend-example"}))
+const headers=name=>({origin,cookie:sessions[name]||''})
 const ids = {};
 async function request(name, input, attachment, extra = {}) {
   const h = headers(name);
@@ -75,15 +67,17 @@ global.fetch = async (url, init = {}) => {
     );
     assert.equal(init.body.get("client_secret"), "pretend-example");
     return json({
-      access_token: "test-access",
-      refresh_token: "fake-refresh",
+      access_token: init.body.get("code")||init.body.get("refresh_token"),
+      refresh_token: init.body.get("code"),
       expires_in: 3600,
     });
   }
+  const name=new Headers(init.headers).get('authorization').slice(7)
+  if(u.hostname==="openidconnect.googleapis.com")return json({name,email:name+"@gmail.com",sub:name,email_verified:name!=="invalid"})
   assert.equal(u.origin, "https://www.googleapis.com");
-  assert.equal(init.headers.get("authorization"), "Bearer test-access");
+
   if (u.pathname.endsWith("/about"))
-    return json({ user: { permissionId: "test-user" } });
+    return json({ user: { permissionId: name } });
   const id = u.pathname.split("/").at(-1);
   if (init.method === "POST" || init.method === "PATCH") {
     let data, bin;
@@ -107,11 +101,11 @@ global.fetch = async (url, init = {}) => {
       init.method === "PATCH"
         ? store.get(id)
         : {
-            id: crypto.randomUUID(),
+            owner:name,id: crypto.randomUUID(),
             createdTime: new Date(++timestamp).toISOString(),
             trashed: false,
           };
-    if (!f) return json({}, 404);
+    if (!f||f.owner!==name) return json({}, 404);
     data.appProperties = { ...f.appProperties, ...data.appProperties };
     Object.assign(f, data, { modifiedTime: new Date().toISOString() });
     if(f.mimeType==="application/vnd.google-apps.folder"){f.capabilities={canAddChildren:true};f.shared=false;}
@@ -146,73 +140,28 @@ global.fetch = async (url, init = {}) => {
     });
   }
   const f = store.get(id);
-  if (!f) return json({}, 404);
+  if (!f||f.owner!==name) return json({}, 404);
   return u.searchParams.has("alt") ? new Response(f.bin) : json(meta(f));
 };
-assert.equal((await request("", { op: "status" })).status, 401);
-assert.equal(
-  (
-    await request("alice", { op: "status" }, null, {
-      origin: "https://other.example",
-    })
-  ).status,
-  403,
-);
-for (const name of identities) {
-  const info = await api(name, { op: "status" });
-  assert.equal(info.demo, true);
-  assert.equal(info.admin, name === "alice");
-  ids[name] = info.me;
+async function login(name,wrong=false){
+ const first=await chat(new Request(origin+'/google'),env)
+ const url=new URL(first.headers.get('location'))
+ assert.equal(url.hostname,'accounts.google.com')
+ const state=wrong?'invalid':url.searchParams.get('state')
+ const r=await chat(new Request(origin+'/drive-return?code='+name+'&state='+state,{headers:{cookie:first.headers.get('set-cookie')}}),env)
+ if(wrong||name==='invalid')return assert.match(r.headers.get('location'),/login=/)
+ assert.equal(r.headers.get('location'),'/rubaru/')
+ sessions[name]=r.headers.getSetCookie()[0].split(';')[0]
+ ids[name]=(await api(name,{op:'status'})).me
 }
-assert.equal((await request("alice", { op: "rooms" })).status, 503);
-const setup = {
-  op: "connect",
-  client_id: "12345678.apps.googleusercontent.com",
-  client_secret: "pretend-example",
-};
-assert.equal((await request("bob", setup)).status, 403);
-const setupResponse = await request("alice", setup);
-const cookie = setupResponse.headers.get("set-cookie");
-assert.match(cookie, /Secure; HttpOnly/);
-assert.ok(!cookie.includes("pretend-example"));
-const auth = new URL((await setupResponse.json()).url);
-assert.equal(
-  auth.searchParams.get("scope"),
-  "https://www.googleapis.com/auth/drive.file",
-);
-const back = (state) =>
-  chat(
-    new Request(origin + "/drive-return?code=fake&state=" + state, {
-      headers: { ...headers("alice"), cookie },
-    }),
-    env,
-  );
-assert.equal((await back("invalid")).headers.get("location"), "/rubaru/owner?result=failed");
-assert.equal(
-  (await back(auth.searchParams.get("state"))).headers.get("location"),
-  "/rubaru/owner?result=connected",
-);
-assert.ok(!env.GRANTS.value.includes("fake-refresh"));
-assert.equal((await api("alice", { op: "status" })).demo, false);
-assert.equal((await request('bob',{op:'verifyDrive'})).status,403)
-assert.equal((await request('bob',{op:'reconnect'})).status,403)
-const verified=await api('alice',{op:'verifyDrive'})
-assert.equal(verified.verified,true)
-const folder=store.get(verified.folder)
-assert.equal(folder.name,'Rubaru · private chats')
-folder.shared=true
-assert.equal((await request('alice',{op:'verifyDrive'})).status,409)
-folder.shared=false
-const relink=await request('alice',{op:'reconnect'})
-const relinkURL=new URL((await relink.json()).url)
-const callback=await chat(new Request(origin+'/drive-return?code=test&state='+relinkURL.searchParams.get('state'),{headers:{...headers('alice'),cookie:relink.headers.get('set-cookie')}}),env)
-assert.equal(callback.headers.get('location'),'/rubaru/owner?result=connected')
-assert.equal((await api('alice',{op:'verifyDrive'})).folder,verified.folder)
-assert.equal(store.size,1)
-console.log("Owner-only health check, folder permissions and no-file reconnect passed.")
-console.log(
-  "Session, origin, owner authorization, OAuth state and sealed grant passed.",
-);
+await login('invalid')
+await login('alice',true)
+assert.equal((await request('alice',{op:'status'})).status,401)
+for(const name of identities)await login(name)
+assert.equal((await request('bob',{op:'directory'})).status,403)
+assert.equal((await api('alice',{op:'directory'})).total,4)
+assert.equal((await request('alice',{op:'storage'})).status,400)
+console.log('Mock Google login, OAuth state, verified users and owner-only directory passed')
 const secret = {};
 for (const name of identities) {
   const key = await generate(ids[name]);
@@ -260,6 +209,13 @@ const send = async (message, attachment) => {
   return post;
 };
 const post = await send("private नमस्ते");
+assert.equal(store.get(post.id).owner,'alice')
+const bobNonce=crypto.randomUUID()
+const bobBox=await seal(pair.room,ids.bob,bobNonce,false,'hello',secret.bob,await keysFor(pair.users))
+const other=await api('bob',{op:'send',room:pair.room.id,nonce:bobNonce,box:bobBox.box})
+assert.equal(store.get(other.post.id).owner,'bob')
+assert.equal((await api('alice',{op:'history',room:pair.room.id})).posts[0].id,other.post.id)
+console.log('Distinct sender-owned Drive folders and recipient history passed')
 assert.ok(!JSON.stringify([...store.values()]).includes("private नमस्ते"));
 assert.ok(!JSON.stringify([...store.values()]).includes("PRIVATE KEY"));
 for (const name of ["alice", "bob", "carol"]) {
