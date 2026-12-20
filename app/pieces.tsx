@@ -65,7 +65,7 @@ export function Ticks({ p, t }: { p: View; t: Thread }) {
   return read ? (
     <CheckCheck aria-label="Read by everyone" className="ticks" size={17} />
   ) : (
-    <Check aria-label="Sent" size={15} />
+    <CheckCheck aria-label="Saved to Drive" size={17} />
   );
 }
 function Portrait({ index: i }: { index: number }) {
@@ -554,7 +554,7 @@ export function Info({ p, s }: { p: Panel; s: Session }) {
         visible to the service.
       </p>
       <p>
-        One check means saved. Two blue checks mean everyone else opened the
+        One check means sending. Two checks mean saved to Drive. Two blue checks mean everyone else opened the
         chat and reached the latest message.
       </p>
     </div>

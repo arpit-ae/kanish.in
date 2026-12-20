@@ -26,11 +26,12 @@ export class RubaruRoom{
  webSocketMessage(ws,str){
   const a=ws.deserializeAttachment(),now=Date.now()
   if(now>=a.exp)return ws.close(4001,'Renew')
-  if(typeof str!=='string'||str.length>17000||now-a.last<40)return
+  const credits=Math.min(30,(a.credits??30)+Math.max(0,now-a.last)/40)
+  if(typeof str!=='string'||str.length>17000||credits<1)return
   let m;try{m=JSON.parse(str)}catch{return}
   if(!m||!['draft','sync','cancel'].includes(m.op)||typeof m.nonce!=='string'||!/^[a-f0-9-]{36}$/.test(m.nonce))return
   if(m.op==='draft'&&(typeof m.box!=='string'||!/^[a-zA-Z0-9+/]+=*$/.test(m.box)))return
-  ws.serializeAttachment({...a,last:now})
+  ws.serializeAttachment({...a,last:now,credits:credits-1})
   const out=JSON.stringify({op:m.op,nonce:m.nonce,author:a.me,box:m.op==='draft'?m.box:undefined})
   for(const peer of this.ctx.getWebSockets())if(peer!==ws){
    try{if(peer.deserializeAttachment().exp>now)peer.send(out);else peer.close(4001,'Renew')}catch{}

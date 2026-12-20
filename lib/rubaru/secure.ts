@@ -166,7 +166,7 @@ export async function seal(
     JSON.stringify({ ctx: context(t, from, nonce, edited), content }),
   );
   const box = b64(await encrypt(clear, me, keys));
-  return { box, file };
+  return { box, file, content };
 }
 export async function openPost(
   t: Thread,

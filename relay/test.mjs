@@ -19,6 +19,9 @@ try{
  const wait=new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('timeout')),3000);b.addEventListener('message',e=>{clearTimeout(t);resolve(JSON.parse(e.data))})})
  a.send(JSON.stringify({op:'draft',nonce:crypto.randomUUID(),box:'YWJj',author:'other'}))
  assert.equal((await wait).author,'a');await new Promise(r=>setTimeout(r,80));assert.equal(leak,false)
+ const burst=[];b.addEventListener("message",e=>burst.push(JSON.parse(e.data).op))
+ for(const op of ["draft","draft","sync","sync"])a.send(JSON.stringify({op,nonce:crypto.randomUUID(),box:"YWJj"}))
+ await new Promise(r=>setTimeout(r,250));assert.deepEqual(burst,["draft","draft","sync","sync"]);assert.equal(leak,false)
  console.log('WebSocket delivery, identity, expiry and room isolation passed')
  for(const ws of [a,b,c])ws.close()
 }finally{await mf.dispose()}

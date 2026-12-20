@@ -19,7 +19,7 @@ import {
   Cloud,
   ChevronsUpDown,
   Check,
-  ShieldCheck,
+
 } from "lucide-react";
 import { rpc, boot, panel, type Panel, type Session } from "../lib/rubaru/client";
 import { openPost, seal } from "../lib/rubaru/secure";
@@ -213,9 +213,16 @@ function Messenger({
     lastTyping = useRef(0),
     read = useRef<Record<string, number>>({}),
     opened = useRef(false),
-    atBottom = useRef(true),
-    nonce = useRef("");
-  const [sending, setSending] = useState<{ id: string; text: string }>();
+    atBottom = useRef(true);
+  type Outgoing = {id:string;room:string;text:string;at:number;retry?:()=>void}
+  const [sending,setSending]=useState<Outgoing[]>([])
+  const uploads=useRef(new Map<string,Promise<void>>())
+  useEffect(()=>{
+    if(!sending.length)return
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true}
+    window.addEventListener("beforeunload",warn)
+    return ()=>window.removeEventListener("beforeunload",warn)
+  },[sending.length])
   const current = cache[selected];
   const showError = (x: unknown) => {
     E(
@@ -227,7 +234,7 @@ function Messenger({
   function choose(id: string) {
     if (busy) return;
     if (choice.current !== id) {
-      nonce.current = "";
+
       lastTyping.current = 0;
       Edit(undefined);
     }
@@ -267,6 +274,7 @@ function Messenger({
       const p = await panel(s, id, state.current[id], page, previewOnly);
       if (tokens.current[id] !== token) return;
       save(p);
+      setSending(list=>list.length?list.filter(m=>m.room!==id||!p.posts.some(post=>post.author===me&&post.nonce===m.id)):list)
       if (page && choice.current === id)
         requestAnimationFrame(() => {
           if (scroll.current)
@@ -318,7 +326,7 @@ function Messenger({
     }
   }
   function onType() {
-    nonce.current = "";
+
     if (Date.now() - lastTyping.current > 3000) {
       lastTyping.current = Date.now();
       ping(selected);
@@ -361,7 +369,8 @@ function Messenger({
   const socket=useRef<WebSocket|null>(null)
   const [online,Online]=useState(false)
   const [incoming,Incoming]=useState<View[]>([])
-  function emit(op:string,nonce:string,box?:string){
+  function emit(room:string,op:string,nonce:string,box?:string){
+    if(choice.current!==room)return
     const ws=socket.current
     if(ws?.readyState===1)try{ws.send(JSON.stringify({op,nonce,box}))}catch{}
   }
@@ -390,17 +399,18 @@ function Messenger({
             if(!p||!p.room.people.includes(author)||author===me)return
             const id=author+nonce
             if(op==="cancel"){cancelled.add(id);Incoming(v=>v.filter(m=>m.id!==id));return}
-            if(op==="sync"){void refresh(selected);return}
+            if(op==="sync"){void refresh(selected,false,undefined,true);return}
+            cancelled.delete(id)
             const msg=await openPost(p.room,{thread:selected,at:Date.now(),nonce,author,box,edited:false,gone:false,id},s.key!,p.keys)
             if(closed||cancelled.has(id)||msg.kind!=="text")return
-            Incoming(v=>[...v.filter(m=>m.id!==id).slice(-19),msg])
+            Incoming(v=>[...v.filter(m=>m.id!==id).slice(-49),msg])
           }catch{}
         }
       }catch{retry()}
     }
     void connect()
     const id=setInterval(()=>{
-      Incoming(v=>v.length?v.filter(m=>Date.now()-m.at<25000):v)
+      Incoming(v=>v.length?v.filter(m=>Date.now()-m.at<120000):v)
       if(document.hidden)return
       if(socket.current?.readyState===1&&Date.now()-last<5000)return
       last=Date.now();void refresh(selected)
@@ -447,55 +457,60 @@ function Messenger({
     window.addEventListener("focus", mark);
     return () => window.removeEventListener("focus", mark);
   }, [current, dialog, find, sending,incoming]);
-  async function send(text: string, attachment?: Blob) {
-    const t = current.room;
-    const id = edit?.nonce || (nonce.current ||= crypto.randomUUID());
-    if (!edit) {
-      atBottom.current = true;
-      setSending({ id, text: text.trim() || "Attachment" });
+  async function send(text:string,attachment?:Blob){
+    const room=selected, t=current.room
+    if(edit){
+      const {box}=await seal(t,me,edit.nonce,true,text,s.key!,current.keys,attachment)
+      const {post}=await api({op:"edit",room,nonce:edit.nonce,id:edit.id,box})
+      const p=state.current[room]
+      if(p)save({...p,posts:p.posts.map(m=>m.id===post.id?{...post,kind:"text",text:text.trim()}:m)})
+      emit(room,"sync",edit.nonce)
+      void refresh(room,false,undefined,true)
+      return
     }
-    try {
-    const { box, file } = await seal(
-      t,
-      me,
-      id,
-      !!edit,
-      text,
-      s.key!,
-      current.keys,
-      attachment,
-    );
-    if(!edit&&!attachment)emit("draft",id,box)
-    const res = await api(
-      {
-        op: edit ? "edit" : "send",
-        room: selected,
-        nonce: id,
-        id: edit?.id,
-        box,
-      },
-      file,
-    );
-    emit("sync",id);
-    nonce.current = "";
-    E("");
-    lastTyping.current = 0;
-    ping();
-    if (!edit) atBottom.current = true;
-    const view: View = { ...res.post, kind: "text", text: text.trim() };
-    if (!attachment && res.post.box === box) {
-      const p = state.current[selected];
-      save({
-        ...p,
-        posts: edit
-          ? p.posts.map((m) => (m.id === view.id ? view : m))
-          : [...p.posts.filter((m) => m.id !== view.id), view],
-      });
+    if(sending.length>=40)throw Error("Wait for pending messages to finish or retry failed uploads.")
+    const id=crypto.randomUUID()
+    const item:Outgoing={room,id,text:text.trim()||"Attachment",at:Date.now()}
+    atBottom.current=true
+    setSending(list=>[...list,item])
+    lastTyping.current=0
+    let running=false
+    function start(){
+      if(running)return
+      running=true
+      setSending(list=>list.map(m=>m.id===id?item:m))
+      // Encrypt and preview immediately. Serialize only Drive writes per room.
+      const encrypted=seal(t,me,id,false,text,s.key!,current.keys,attachment).then(packet=>{
+        if(!attachment)emit(room,"draft",id,packet.box)
+        return {packet}
+      }).catch((error:unknown)=>({error}))
+      const previous=uploads.current.get(room)??Promise.resolve()
+      const task=previous.then(async()=>{
+        const ready=await encrypted
+        if("error" in ready)throw ready.error
+        const {box,file,content}=ready.packet
+        const {post}=await api({op:"send",room,nonce:id,box},file)
+        if(post?.nonce!==id||post.author!==me||post.thread!==room)throw Error("Save could not be confirmed")
+        const p=state.current[room]
+        if(p){
+          const view:View=post.box===box?{...post,...content}:await openPost(t,post,s.key!,current.keys)
+          const latest=state.current[room]||p
+          save({...latest,room:{...latest.room,latest:Math.max(post.at,latest.room.latest)},
+            posts:[...latest.posts.filter(m=>m.id!==post.id),view].sort((a,b)=>a.at-b.at)})
+        }
+        setSending(list=>list.filter(m=>m.id!==id))
+        emit(room,"sync",id)
+        if(uploads.current.get(room)===task)void refresh(room,false,undefined,true)
+      }).catch(()=>{
+        emit(room,"cancel",id)
+        setSending(list=>list.map(m=>m.id===id?{...item,retry:start}:m))
+      }).finally(()=>{
+        running=false
+        if(uploads.current.get(room)===task)uploads.current.delete(room)
+      })
+      uploads.current.set(room,task)
     }
-    void refresh(selected, false, undefined, true);
-    } catch(e){emit("cancel",id);throw e} finally {
-      setSending(undefined);
-    }
+    start()
   }
   async function erase() {
     if (!remove) return;
@@ -807,7 +822,7 @@ function Messenger({
                                     disabled={busy}
                                     onClick={() => {
                                       Edit(m);
-                                      nonce.current = "";
+
                                     }}
                                   >
                                     <Pencil size={15} /> Edit
@@ -858,11 +873,15 @@ function Messenger({
                   );
                 })}
                 {!find&&incoming.filter(m=>m.thread===selected&&!current.posts.some(p=>p.nonce===m.nonce&&p.author===m.author)).map(m=><div key={m.id} className="message"><div className="bubble">{group&&<strong>{current.users.find(u=>u.id===m.author)?.name}</strong>}<span>{m.text}</span><time>Syncing…</time></div></div>)}
-                {sending && !current.posts.some(m=>m.author===me && m.nonce===sending.id) && (
-                  <div className="message mine" role="status">
-                    <div className="bubble"><span>{sending.text}</span><time>Sending…</time></div>
+                {!find&&sending.filter(m=>m.room===selected&&!current.posts.some(p=>p.author===me&&p.nonce===m.id)).map(m=>(
+                  <div className="message mine" key={m.id} role="status">
+                    <div className="bubble"><span>{m.text}</span><time>{clock(m.at)}{" "}
+                      {m.retry?<><button className="link" onClick={m.retry}>Not saved · Retry</button>
+                      <button aria-label="Dismiss failed message" onClick={()=>setSending(list=>list.filter(x=>x.id!==m.id))}>×</button></>
+                      :<Check aria-label="Sending" size={16}/>}
+                    </time></div>
                   </div>
-                )}
+                ))}
               </div>
             </div>
             {away && !find && (
