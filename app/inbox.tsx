@@ -1,4 +1,5 @@
 "use client";
+import {putPacket,pendingFor,forget,once,retryOnline,type Packet} from "../lib/rubaru/outbox"
 import {Exit} from "./login";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -214,7 +215,7 @@ function Messenger({
     read = useRef<Record<string, number>>({}),
     opened = useRef(false),
     atBottom = useRef(true);
-  type Outgoing = {id:string;room:string;text:string;at:number;retry?:()=>void}
+  type Outgoing = {id:string;room:string;text:string;at:number;waiting?:boolean;retry?:()=>void}
   const [sending,setSending]=useState<Outgoing[]>([])
   const uploads=useRef(new Map<string,Promise<void>>())
   useEffect(()=>{
@@ -457,6 +458,77 @@ function Messenger({
     window.addEventListener("focus", mark);
     return () => window.removeEventListener("focus", mark);
   }, [current, dialog, find, sending,incoming]);
+  const lifetime=useRef(new AbortController())
+  useEffect(()=>{
+    const controller=lifetime.current=new AbortController()
+    pendingFor(me).then(rows=>{
+      if(controller.signal.aborted)return
+      for(const packet of rows){
+        const {room,id,at}=packet
+        const item={room,id,at,text:packet.file?"Queued attachment":"Queued message"}
+        setSending(list=>[item,...list].sort((a,b)=>a.at-b.at))
+        schedule(item,async()=>packet,true)
+      }
+    }).catch(()=>E("Device storage unavailable. Keep this tab open until messages are saved."))
+    return ()=>controller.abort()
+  },[me])
+  function schedule(item:Outgoing,prepare:()=>Promise<Packet>,restored=false){
+    const {id,room}=item
+    const signal=lifetime.current.signal
+    let running=false
+    let cached:Packet|undefined
+    function start(){
+      if(running||signal.aborted)return
+      running=true
+      setSending(list=>list.map(m=>m.id===id?item:m))
+      let persisted=restored
+      const ready=(async()=>{
+        const packet=cached??=await prepare()
+        if(!restored){
+          try{await putPacket(me,packet);persisted=true}
+          catch{E("Could not save on this device. Keep Rubaru open until sent.")}
+        }
+        return {packet}
+      })().catch((error:unknown)=>({error}))
+      const previous=uploads.current.get(room)??Promise.resolve()
+      const task=previous.then(async()=>{
+        const result=await ready
+        if("error" in result)throw result.error
+        const {box,file}=result.packet
+        let confirmed:View|undefined
+        const upload=async()=>{
+          signal.throwIfAborted()
+          const {post}=await api({op:"send",room,nonce:id,box},file)
+          if(post?.nonce!==id||post.author!==me||post.thread!==room)throw Error("Save could not be confirmed")
+          confirmed=post
+        }
+        await retryOnline(()=>persisted?once(me,id,upload):upload(),signal,waiting=>{
+          setSending(list=>list.map(m=>m.id===id?{...m,waiting}:m))
+        })
+        const p=state.current[room]
+        if(p&&confirmed){
+          try{
+            const view=await openPost(p.room,confirmed,s.key!,p.keys)
+            const latest=state.current[room]||p
+            save({...latest,room:{...latest.room,latest:Math.max(view.at,latest.room.latest)},
+              posts:[...latest.posts.filter(m=>m.id!==view.id),view].sort((a,b)=>a.at-b.at)})
+          }catch{void refresh(room,false,undefined,true)}
+        }
+        setSending(list=>list.filter(m=>m.id!==id))
+        emit(room,"sync",id)
+        if(uploads.current.get(room)===task)void refresh(room,false,undefined,true)
+      }).catch(()=>{
+        if(signal.aborted)return
+        emit(room,"cancel",id)
+        setSending(list=>list.map(m=>m.id===id?{...item,retry:start}:m))
+      }).finally(()=>{
+        running=false
+        if(uploads.current.get(room)===task)uploads.current.delete(room)
+      })
+      uploads.current.set(room,task)
+    }
+    start()
+  }
   async function send(text:string,attachment?:Blob){
     const room=selected, t=current.room
     if(edit){
@@ -474,43 +546,11 @@ function Messenger({
     atBottom.current=true
     setSending(list=>[...list,item])
     lastTyping.current=0
-    let running=false
-    function start(){
-      if(running)return
-      running=true
-      setSending(list=>list.map(m=>m.id===id?item:m))
-      // Encrypt and preview immediately. Serialize only Drive writes per room.
-      const encrypted=seal(t,me,id,false,text,s.key!,current.keys,attachment).then(packet=>{
-        if(!attachment)emit(room,"draft",id,packet.box)
-        return {packet}
-      }).catch((error:unknown)=>({error}))
-      const previous=uploads.current.get(room)??Promise.resolve()
-      const task=previous.then(async()=>{
-        const ready=await encrypted
-        if("error" in ready)throw ready.error
-        const {box,file,content}=ready.packet
-        const {post}=await api({op:"send",room,nonce:id,box},file)
-        if(post?.nonce!==id||post.author!==me||post.thread!==room)throw Error("Save could not be confirmed")
-        const p=state.current[room]
-        if(p){
-          const view:View=post.box===box?{...post,...content}:await openPost(t,post,s.key!,current.keys)
-          const latest=state.current[room]||p
-          save({...latest,room:{...latest.room,latest:Math.max(post.at,latest.room.latest)},
-            posts:[...latest.posts.filter(m=>m.id!==post.id),view].sort((a,b)=>a.at-b.at)})
-        }
-        setSending(list=>list.filter(m=>m.id!==id))
-        emit(room,"sync",id)
-        if(uploads.current.get(room)===task)void refresh(room,false,undefined,true)
-      }).catch(()=>{
-        emit(room,"cancel",id)
-        setSending(list=>list.map(m=>m.id===id?{...item,retry:start}:m))
-      }).finally(()=>{
-        running=false
-        if(uploads.current.get(room)===task)uploads.current.delete(room)
-      })
-      uploads.current.set(room,task)
-    }
-    start()
+    schedule(item,async()=>{
+      const {box,file}=await seal(t,me,id,false,text,s.key!,current.keys,attachment)
+      if(!attachment)emit(room,"draft",id,box)
+      return {room,id,at:item.at,box,file}
+    })
   }
   async function erase() {
     if (!remove) return;
@@ -877,8 +917,8 @@ function Messenger({
                   <div className="message mine" key={m.id} role="status">
                     <div className="bubble"><span>{m.text}</span><time>{clock(m.at)}{" "}
                       {m.retry?<><button className="link" onClick={m.retry}>Not saved · Retry</button>
-                      <button aria-label="Dismiss failed message" onClick={()=>setSending(list=>list.filter(x=>x.id!==m.id))}>×</button></>
-                      :<Check aria-label="Sending" size={16}/>}
+                      <button aria-label="Dismiss failed message" onClick={async()=>{await forget(me,m.id);setSending(list=>list.filter(x=>x.id!==m.id))}}>×</button></>
+                      :<>{m.waiting?"Waiting to retry · ":""}<Check aria-label="Sending" size={16}/></>}
                     </time></div>
                   </div>
                 ))}
