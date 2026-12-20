@@ -1,6 +1,7 @@
-import {vault,sha,chat,type Environment} from './chat.ts'
+import {vault,sha,chat,isOwner,type Environment} from './chat.ts'
 const config='auth/resend-v1', cookie='__Host-rubaru-session'
 const valid=(v:string)=>typeof v==='string'&&v.length<=254&&/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63}$/.test(v)
+const gmail=(v:string)=>valid(v)&&/^[a-z0-9]+(?:[.][a-z0-9]+)*@gmail[.]com$/.test(v)
 function json(body:object,status=200,token?:string){
  const headers=new Headers({'Cache-Control':'private, no-store'})
  if(token!==undefined)headers.set('Set-Cookie',cookie+'='+token+'; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age='+(token?2592000:0))
@@ -20,11 +21,11 @@ export async function handle(req:Request,e:Environment){
  const cfg=await bucket.head(config)
  const oldId=req.headers.get('oai-authenticated-user-id')
  const oldMail=req.headers.get('oai-authenticated-user-email')?.trim().toLowerCase()||''
- const owner=!!oldId&&!!oldMail&&(await sha(oldMail))===e.RUBARU_OWNER
+ const owner=!!oldId&&!!oldMail&&await isOwner(e,oldMail)
  const token=req.headers.get('cookie')?.split(/;\s*/).find(c=>c.startsWith(cookie+'='))?.slice(cookie.length+1)
  let user=null
  if(token&&cfg){
-  try{const s=await safe.open('session-v1',token);if(s.exp>now)user=s}catch{}
+  try{const s=await safe.open('session-v1',token);if(s.exp>now&&gmail(s.email)&&s.sync===1)user=s}catch{}
  }
  if(!auth){
   if(!cfg)return chat(req,e)
@@ -43,13 +44,13 @@ export async function handle(req:Request,e:Environment){
     const id=await sha(oldMail)
     await bucket.put('account/'+id,await safe.seal('account:'+id,{id:oldId}),{onlyIf:{etagDoesNotMatch:'*'}})
    }
-   return json({enabled:!!cfg,signed:cfg?!!user:!!oldId,owner:cfg?!!user&&await sha(user.email)===e.RUBARU_OWNER:owner})
+   return json({enabled:!!cfg,signed:cfg?!!user:!!oldId,owner:cfg?!!user&&await isOwner(e,user.email):owner})
  }
  if(op==='logout')return json({legacy:!cfg},200,'')
  const error=(error:string,status=400)=>json({error},status)
  if(!cfg&&!owner)return error('Only the site owner can activate email login.',403)
  const email=cfg?String(mail||'').trim().toLowerCase():oldMail
- if(!valid(email))return error('Enter a valid email address.')
+ if(!gmail(email))return error('Use a Gmail address ending in @gmail.com.')
  const hash=await sha(email),path='otp/'+hash
  if(op==='send'){
   const settings=cfg?await safe.open(config,await (await bucket.get(config))!.text()):{from:String(from||'').trim().toLowerCase(),key}
@@ -85,6 +86,6 @@ export async function handle(req:Request,e:Environment){
   if(!owner||id!==oldId)return error('Owner mismatch.',403)
   if(!await bucket.put(config,await safe.seal(config,data.setup),{onlyIf:{etagDoesNotMatch:'*'}}))return error('Reload Rubaru.')
  }
- return json({ok:true},200,await safe.seal('session-v1',{id,email,exp:now+2592000000}))
+ return json({ok:true,owner:await isOwner(e,email)},200,await safe.seal('session-v1',{id,email,sync:1,exp:now+2592000000}))
  }catch{return json({error:'Sign-in service unavailable. Please retry.'},503)}
 }

@@ -1,5 +1,5 @@
 import {handle} from './worker/email.ts'
-import {vault} from './worker/chat.ts'
+import {vault,isOwner} from './worker/chat.ts'
 import live from './relay/live.mjs'
 export {RubaruRoom} from './relay/live.mjs'
 import assets from './dist/assets.js'
@@ -29,6 +29,16 @@ export default {async fetch(req,env){
  if(url.protocol!=='https:'){url.protocol='https:';return Response.redirect(url,308)}
  const p=url.pathname.slice(7)||'/'
  if(p==='/live')return live.fetch(req,env)
+ if(p==='/owner'){
+  const token=req.headers.get('cookie')?.split(/;\s*/).find(c=>c.startsWith('__Host-rubaru-session='))?.slice('__Host-rubaru-session='.length)
+  let allowed=false
+  if(token){try{
+   const safe=await vault({...env,GRANTS:adapter(env.VAULT.get(env.VAULT.idFromName('private')))})
+   const user=await safe.open('session-v1',token)
+   allowed=user.sync===1&&user.exp>Date.now()&&await isOwner(env,user.email)
+  }catch{}}
+  if(!allowed)return new Response(null,{status:302,headers:{Location:'/rubaru/','Cache-Control':'no-store'}})
+ }
  if(['/rubaru-api','/email-auth','/drive-return'].includes(p)){
   const headers=new Headers(req.headers)
   headers.delete('oai-authenticated-user-id')
@@ -44,7 +54,8 @@ export default {async fetch(req,env){
   }
   return handle(new Request(url,{method:req.method,headers,body:req.body,redirect:'manual'}),e)
  }
- if(['/','/drive','/demo'].includes(p))return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; connect-src 'self' wss://kanish.in; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"}})
+ if(p==='/drive')return Response.redirect(url.origin+'/rubaru/owner'+url.search,302)
+ if(['/','/owner'].includes(p))return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; connect-src 'self' wss://kanish.in; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"}})
  const file=p.slice(1)
  if(!Object.hasOwn(assets,file))return new Response(null,{status:404})
  return new Response(Uint8Array.from(atob(assets[file]),c=>c.charCodeAt(0)),{encodeBody:'manual',headers:{'Content-Encoding':'gzip','Content-Type':file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'image/svg+xml','Cache-Control':'no-cache'}})

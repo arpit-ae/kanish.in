@@ -27,6 +27,10 @@ function as64(x: Uint8Array) {
 const url64 = (x: Uint8Array) =>
   as64(x).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 const random = () => url64(crypto.getRandomValues(new Uint8Array(32)));
+export async function isOwner(e:Environment,email?:string){
+  if(!email || !e.RUBARU_OWNER)return false;
+  return e.RUBARU_OWNER.split(",").includes(await sha(email.trim().toLowerCase()))
+}
 export async function vault(e: Environment) {
   check(e.RUBARU_VAULT && e.GRANTS, "The owner setup is unavailable.", 503);
   const key = await crypto.subtle.importKey(
@@ -89,7 +93,7 @@ export async function chat(req: Request, e: Environment) {
       status: 303,
       headers: {
         ...baseHeaders,
-        Location: "/rubaru/drive?result=" + flag,
+        Location: "/rubaru/owner?result=" + flag,
         "Set-Cookie":
           cookie + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
       },
@@ -101,11 +105,7 @@ export async function chat(req: Request, e: Environment) {
       .get("oai-authenticated-user-email")
       ?.trim()
       .toLowerCase();
-    const admin = !!(
-      email &&
-      e.RUBARU_OWNER &&
-      (await sha(email)) === e.RUBARU_OWNER
-    );
+    const admin = await isOwner(e,email);
     const me = (await sha("rubaru-v1:" + uid)).slice(0, 24);
     const redirect_uri = url.origin + "/rubaru/drive-return";
     const canSetup = !!(e.GRANTS && e.RUBARU_VAULT && e.RUBARU_OWNER);
@@ -238,9 +238,21 @@ export async function chat(req: Request, e: Environment) {
         },
       );
     }
+    if(input.op==="deviceSync"){
+      check(input.account===me,"Account changed. Sign in again.",403)
+      const label="device-sync/v1/"+me
+      const bucket=e.GRANTS!
+      const safe=await vault(e)
+      if(input.identity!==undefined){
+        check(typeof input.identity==="string"&&input.identity.length<12000&&input.identity.startsWith("-----BEGIN PGP PRIVATE KEY BLOCK-----"),"Invalid identity")
+        await bucket.put(label,await safe.seal(label,{identity:input.identity}),{onlyIf:{etagDoesNotMatch:"*"}})
+      }
+      const record=await bucket.get(label)
+      return reply(record?await safe.open(label,await record.text()):{identity:null})
+    }
     const file = canSetup ? await e.GRANTS!.get(grantName) : null;
     if (input.op === "status")
-      return reply({ me, admin, canSetup, demo: !file });
+      return reply({ me, admin, canSetup:admin && canSetup, demo: !file });
     const verify=input.op==="verifyDrive"
     if(verify)check(admin,"Owner only",403)
     check(input.account === me, "Account changed. Reload Rubaru.", 401);

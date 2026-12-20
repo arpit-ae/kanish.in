@@ -187,10 +187,10 @@ const back = (state) =>
     }),
     env,
   );
-assert.equal((await back("invalid")).headers.get("location"), "/rubaru/drive?result=failed");
+assert.equal((await back("invalid")).headers.get("location"), "/rubaru/owner?result=failed");
 assert.equal(
   (await back(auth.searchParams.get("state"))).headers.get("location"),
-  "/rubaru/drive?result=connected",
+  "/rubaru/owner?result=connected",
 );
 assert.ok(!env.GRANTS.value.includes("fake-refresh"));
 assert.equal((await api("alice", { op: "status" })).demo, false);
@@ -206,7 +206,7 @@ folder.shared=false
 const relink=await request('alice',{op:'reconnect'})
 const relinkURL=new URL((await relink.json()).url)
 const callback=await chat(new Request(origin+'/drive-return?code=test&state='+relinkURL.searchParams.get('state'),{headers:{...headers('alice'),cookie:relink.headers.get('set-cookie')}}),env)
-assert.equal(callback.headers.get('location'),'/rubaru/drive?result=connected')
+assert.equal(callback.headers.get('location'),'/rubaru/owner?result=connected')
 assert.equal((await api('alice',{op:'verifyDrive'})).folder,verified.folder)
 assert.equal(store.size,1)
 console.log("Owner-only health check, folder permissions and no-file reconnect passed.")

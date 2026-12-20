@@ -1,4 +1,5 @@
 "use client";
+import {Exit} from "./login";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -165,6 +166,12 @@ export default function Inbox({ sandbox = false }: { sandbox?: boolean }) {
         )}
       </main>
     );
+  if (session.status.demo && !sandbox) return <main className="launch"><div className="gate">
+    <img src="/rubaru/favicon.svg" width="48" alt="Rubaru"/><h1>Rubaru</h1>
+    <p>You’re signed in. Chat is not available yet. Please check back soon.</p>
+    {session.status.admin && <a className="primary" href="/rubaru/owner">Owner dashboard</a>}
+    <Exit/>
+  </div></main>
   if (!session.key || !session.user)
     return (
       <main className="launch">
@@ -181,9 +188,6 @@ function Messenger({
   update: (s: Session) => void;
 }) {
   const { api, me, status } = s;
-  const [keyNotice, setKeyNotice] = useState(
-    !status.demo && !localStorage.getItem("saved." + s.me),
-  );
   const [rooms, Rooms] = useState<Thread[]>([]),
     [cache, Cache] = useState<Record<string, Panel>>({}),
     [selected, Pick] = useState(""),
@@ -655,11 +659,7 @@ function Messenger({
             </div>
           )}
         </div>
-        {keyNotice && (
-          <button className="pale" onClick={() => Show("profile")}>
-            <ShieldCheck size={16} /> Save key for other devices
-          </button>
-        )}
+        {status.admin && <a className="pale" href="/rubaru/owner">Owner dashboard</a>}
         {status.demo && (
           <div className="demo">
             <button onClick={() => Show("demo")}>
@@ -771,7 +771,7 @@ function Messenger({
                     <LockKeyhole size={13} />
                     {status.demo
                       ? "Demo · saved in this browser"
-                      : online?"Live · End-to-end encrypted":"End-to-end encrypted"}
+                      : online?"Live · Encrypted":"Encrypted"}
                   </div>
                 )}
                 {!messages.length && (
@@ -913,14 +913,14 @@ function Messenger({
           {dialog === "profile" && (
             <Settings
               s={s}
-              saved={() => setKeyNotice(false)}
+
               done={(u) => {
                 update(u);
                 close();
                 list();
                 refresh(selected);
               }}
-              drive={() => Show("drive")}
+              drive={() => location.assign("/rubaru/owner")}
             />
           )}
           {dialog === "drive" && status.admin && (

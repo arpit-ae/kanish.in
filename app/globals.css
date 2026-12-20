@@ -996,3 +996,11 @@ details button.pale {
 .driveNote svg{flex-shrink:0}
 .driveSteps a,.driveCard a:not(.primary){font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .driveCard .copy{border:1px solid #ded6ff;color:#4124ae}
+.entry{background:radial-gradient(ellipse at top left,#dfd8ff,transparent 60%),#f5f5fb}
+.entry .gate{padding:clamp(24px,6vw,38px);gap:14px}
+.entry .brand{display:flex;align-items:center;gap:12px;font-size:21px;font-weight:750;margin-bottom:12px}
+.entry h1,.entry p{margin:0}
+.entry label{font-size:14px;font-weight:600;margin-top:6px}
+.entry input,.entry .primary{min-height:50px}
+.entry small{color:#62627a;font-size:12px;line-height:1.55;border-top:1px solid var(--line);padding-top:16px}
+.entry [role=alert]{color:#ac2041}

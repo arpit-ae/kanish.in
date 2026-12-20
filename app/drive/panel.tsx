@@ -31,7 +31,7 @@ export default function DrivePanel(){
   const result=new URLSearchParams(location.search).get('result')
   if(result){
    if(Object.hasOwn(issues,result))I(issues[result])
-   history.replaceState(null,'','/rubaru/drive')
+   history.replaceState(null,'','/rubaru/owner')
   }
   check()
  },[])

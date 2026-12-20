@@ -73,6 +73,9 @@ export async function boot(sandbox = false): Promise<Session> {
     : await rpc({ op: "status" });
   const space = (status.demo ? "preview4." : "drive.") + status.me;
   let me = status.me;
+  if(status.demo&&!sandbox){
+    return {status,space,me,api:async()=>{throw new Error("Chat is not ready")},user:null,key:null}
+  }
   if (status.demo) {
     const chosen = sessionStorage.getItem(space) || "";
     me = demoIds.includes(chosen) ? chosen : demoIds[0];
@@ -85,24 +88,30 @@ export async function boot(sandbox = false): Promise<Session> {
   const user: Profile | null = (await api({ op: "me" })).user;
   let key = await loadKey(space, me);
   if (user && key?.pub !== user.pub) key = null;
+  if(!status.demo && user)key=await syncedIdentity(space,me,user,key)
   return { status, space, me, api, user, key };
 }
-export async function unlock(s: Session, raw: string, pass: string) {
-  const key = await restore(raw, pass);
-  check(
-    s.user && s.user.pub === key.pub,
-    "That key belongs to a different Chat ID",
-  );
-  await saveKey(s.space, s.me, key, true);
-  return { ...s, key };
+async function syncedIdentity(space:string,me:string,user:Profile|null,local:Identity|null){
+  const sync=(identity?:string)=>rpc({op:"deviceSync",account:me,identity})
+  let {identity}=await sync()
+  if(!identity){
+    if(user&&!local)return null
+    const candidate=local||await generate(me)
+    ;({identity}=await sync(candidate.privateKey.armor()))
+  }
+  check(identity,"Could not sync this device. Please retry.")
+  const key=await restore(identity)
+  check(!user||key.pub===user.pub,"Could not verify your chat history. Open Rubaru on the original device.")
+  if(!local||local.pub!==key.pub)await saveKey(space,me,key,true)
+  return key
 }
-export async function profile(s: Session, name: string, photo: string) {
-  check(s.key || !s.user, "Restore your key first");
-  const key = s.key || (await loadKey(s.space, s.me)) || (await generate(s.me));
-  if (!s.key && !(await loadKey(s.space, s.me)))
-    await saveKey(s.space, s.me, key);
-  const { user } = await s.api({ op: "profile", name, photo, pub: key.pub });
-  return { ...s, key, user };
+export async function profile(s:Session,name:string,photo:string){
+  const local=s.key||await loadKey(s.space,s.me)
+  const key=s.key||(s.status.demo?local||await generate(s.me):await syncedIdentity(s.space,s.me,s.user,local))
+  if(!key)throw Error("Please sync from your original device.")
+  if(s.status.demo&&!local)await saveKey(s.space,s.me,key)
+  const {user}=await s.api({op:"profile",name,photo,pub:key.pub})
+  return {...s,key,user}
 }
 export async function panel(
   s: Session,

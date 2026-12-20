@@ -6,7 +6,6 @@ import {
   Check,
   Copy,
   Download,
-  KeyRound,
   Users,
   LockKeyhole,
   X,
@@ -20,12 +19,10 @@ import {
 import {
   rpc,
   profile,
-  unlock,
   type Session,
   type Panel,
 } from "../lib/rubaru/client";
 import { people, demoIds } from "../lib/rubaru/local";
-import { backup } from "../lib/rubaru/secure";
 import {
   validPhoto,
   okUser,
@@ -237,102 +234,22 @@ export function CopyText({ text }: { text: string }) {
     </button>
   );
 }
-function Password({ value, set }: { value: string; set: (s: string) => void }) {
-  const [show, toggle] = useState(false);
-  return (
-    <div className="password">
-      <input
-        type={show ? "text" : "password"}
-        placeholder="Key passphrase"
-        autoComplete="off"
-        value={value}
-        onChange={(e) => set(e.target.value)}
-      />
-      <button
-        type="button"
-        aria-label="Show or hide password"
-        onClick={() => toggle(!show)}
-      >
-        {show ? <EyeOff size={18} /> : <Eye size={18} />}
-      </button>
-    </div>
-  );
-}
-export function Gate({ s, done }: { s: Session; done: (s: Session) => void }) {
-  const [name, N] = useState(""),
-    [pwd, K] = useState(""),
-    [key, F] = useState<File>(),
-    [err, E] = useState(""),
-    [busy, B] = useState(false);
-  return (
-    <form
-      className="gate"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        B(true);
-        E("");
-        try {
-          if (s.user) {
-            if (!key || key.size > 10000)
-              throw Error("Select a Rubaru key file (.asc)");
-            done(await unlock(s, await key.text(), pwd));
-          } else done(await profile(s, name, ""));
-        } catch (x) {
-          E(
-            s.user
-              ? "Unable to restore. Check your key file, Chat ID and passphrase."
-              : failure(x),
-          );
-        } finally {
-          B(false);
-        }
-      }}
-    >
-      <img width="50" src="/rubaru/favicon.svg" alt="Rubaru" />
-      <h1>{s.user ? "Unlock your chats" : "Welcome to Rubaru"}</h1>
-      {s.user ? (
-        <>
-          <p>
-            Choose your saved key and enter its passphrase on this device. Both
-            stay in this browser.
-          </p>
-          <input
-            aria-label="Key file"
-            type="file"
-            accept=".asc"
-            onChange={(e) => F(e.target.files?.[0])}
-          />
-          <Password value={pwd} set={K} />
-          <p>
-            On your original device, open Profile → Save key. Without the key,
-            we cannot recover your messages.
-          </p>
-        </>
-      ) : (
-        <>
-          <p>Choose the name your contacts will see.</p>
-          <input
-            placeholder="Your name"
-            aria-label="Display name"
-            required
-            maxLength={36}
-            value={name}
-            onChange={(e) => N(e.target.value)}
-          />
-          <p>
-            Message content is encrypted on your device. Names, avatars, chat
-            membership and activity are visible to the owner. Save your key
-            before changing devices.
-          </p>
-        </>
-      )}
-      {err && <p role="alert">{err}</p>}
-      <button className="primary" disabled={busy}>
-        {busy ? "Working…" : s.user ? "Unlock" : "Create my profile"}
-      </button>
-      <Exit/>
-    </form>
-  );
+export function Gate({s,done}:{s:Session;done:(s:Session)=>void}) {
+ const [name,N]=useState(""),[err,E]=useState(""),[busy,B]=useState(false)
+ return <main className="gate"><img src="/rubaru/favicon.svg" width="48" alt="Rubaru"/>
+ <h1>Welcome to Rubaru</h1>
+ {s.user?<p>Open Rubaru on your original device once to sync your chat history. Then refresh here.</p>:
+ <form className="stack" onSubmit={async e=>{
+   e.preventDefault(); B(true); E("")
+   try{done(await profile(s,name,""))}catch(x){E(failure(x))}finally{B(false)}
+ }}>
+ <p>Choose the name your contacts will see.</p>
+ <input required placeholder="Your name" aria-label="Display name" maxLength={36} value={name} onChange={e=>N(e.target.value)}/>
+ <button disabled={busy} className="primary">{busy?"Working…":"Create profile"}</button>
+ </form>}
+ {err&&<p role="alert">{err}</p>}
+ {s.status.admin&&<a href="/rubaru/owner">Owner dashboard</a>}
+ <Exit/></main>
 }
 async function thumbnail(f: File) {
   if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size > 10 * 1024 * 1024)
@@ -363,17 +280,14 @@ export function Settings({
   s,
   done,
   drive,
-  saved,
 }: {
   s: Session;
-  saved: () => void;
   done: (s: Session) => void;
   drive: () => void;
 }) {
   const [name, N] = useState(s.user!.name),
     [photo, F] = useState(s.user!.photo),
     [err, E] = useState(""),
-    [pwd, K] = useState(""),
     [busy, B] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   async function go(task: () => Promise<void>) {
@@ -429,49 +343,11 @@ export function Settings({
           choose a different profile to test the chat.
         </div>
       )}
-      {!s.status.demo && (
-        <>
-          <label>My key fingerprint</label>
-          <CopyText text={s.key!.privateKey.getFingerprint().toUpperCase()} />
-        </>
-      )}
-      <details open={!s.status.demo && !localStorage.getItem("saved." + s.me)}>
-        <summary>
-          <KeyRound size={18} /> Save key
-        </summary>
-        <p>
-          Keep this encrypted file and your passphrase separately. Both are
-          needed on a new device or after clearing browser storage. At least 12
-          characters.
-        </p>
-        <Password value={pwd} set={K} />
-        <button
-          disabled={busy || pwd.length < 12}
-          className="pale"
-          onClick={() =>
-            go(async () => {
-              const text = await backup(s.key!, pwd);
-              const a = document.createElement("a");
-              a.download = "rubaru-" + s.me + ".asc";
-              a.href = URL.createObjectURL(
-                new Blob([text], { type: "application/pgp-keys" }),
-              );
-              a.click();
-              localStorage.setItem("saved." + s.me, "1");
-              saved();
-              setTimeout(() => URL.revokeObjectURL(a.href), 15000);
-              K("");
-            })
-          }
-        >
-          <Download size={17} /> Save key file
-        </button>
-      </details>
       {err && <p role="alert">{err}</p>}
       {s.status.admin && (
         <button onClick={drive} className="pale">
           <Cloud size={17} />
-          {s.status.demo ? "Connect Google Drive" : "Reconnect Google Drive"}
+          Owner dashboard
         </button>
       )}
       {s.status.sandbox ? (
@@ -650,7 +526,7 @@ export function Info({ p, s }: { p: Panel; s: Session }) {
     <div className="stack">
       <h3>{title(p, s.me)}</h3>
       <div className="notice">
-        <LockKeyhole size={16} /> End-to-end encrypted text and media. Verify
+        <LockKeyhole size={16} /> Encrypted text and media. Verify
         these key fingerprints with each other using another trusted channel.
         Rubaru remembers each first key on this browser.
       </div>
@@ -675,8 +551,7 @@ export function Info({ p, s }: { p: Panel; s: Session }) {
       ))}
       <p>
         Profile photos, names, group names, times, membership and activity are
-        visible to the service. Keys are saved on this device. An exported key
-        also opens past messages.
+        visible to the service.
       </p>
       <p>
         One check means saved. Two blue checks mean everyone else opened the
