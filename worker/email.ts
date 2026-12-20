@@ -1,5 +1,5 @@
 import {vault,sha,chat,isOwner,type Environment} from './chat.ts'
-const config='auth/resend-v1', cookie='__Host-rubaru-session'
+const config='auth/resend-v3', cookie='__Host-rubaru-session'
 const valid=(v:string)=>typeof v==='string'&&v.length<=254&&/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63}$/.test(v)
 const gmail=(v:string)=>valid(v)&&/^[a-z0-9]+(?:[.][a-z0-9]+)*@gmail[.]com$/.test(v)
 function json(body:object,status=200,token?:string){
